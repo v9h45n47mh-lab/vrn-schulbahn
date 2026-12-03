@@ -11,19 +11,25 @@ function delayLabel(minutes) {
   return `${minutes > 0 ? "+" : ""}${minutes} min`;
 }
 
-function journeyRow(trip, checkedAt) {
-  const time = trip.estimated ?? trip.history_time ?? trip.planned;
+function journeyRow(trip, checkedAt, observation = {}) {
+  const saved = trip.delay == null && Number.isFinite(observation.delay);
+  const savedTime = saved ? formatTime(Date.parse(trip.scheduled_at) + observation.delay * 60000) : null;
+  const cancelled = trip.cancelled || (trip.delay == null && trip.arrival_delay == null && observation.cancelled);
+  const time = trip.estimated ?? savedTime ?? trip.history_time ?? trip.planned;
   const planned = time !== trip.scheduled ? ` (geplant ${escapeHtml(trip.scheduled)})` : "";
   const line = escapeHtml(trip.lines.join(" → "));
-  const departurePlatform = trip.platform && !trip.cancelled
+  const departurePlatform = trip.platform && !cancelled
     ? ` · Abfahrt Gleis ${escapeHtml(trip.platform)}` : "";
   const title = `<strong>${tomorrowPrefix(trip.departure ?? trip.scheduled_at)}Abfahrt ${escapeHtml(time)}</strong>${planned} · <strong>${line}</strong>${departurePlatform}`;
   const description = [];
-  if (!trip.cancelled) {
-    if (trip.arrival) {
-      const arrivalStatus = trip.arrival_delay == null ? "Fahrplan"
+  if (!cancelled) {
+    const storedArrival = trip.arrival_delay == null && Number.isFinite(observation.arrival_delay);
+    const arrivalTime = storedArrival ? observation.arrival ??
+      (trip.arrival_at ? formatTime(Date.parse(trip.arrival_at) + observation.arrival_delay * 60000) : null) : trip.arrival;
+    if (arrivalTime) {
+      const arrivalStatus = storedArrival ? "zuletzt " + delayLabel(observation.arrival_delay) : trip.arrival_delay == null ? "Fahrplan"
         : trip.arrival_delay === 0 ? "pünktlich" : delayLabel(trip.arrival_delay);
-      description.push(`<strong>Ankunft ${escapeHtml(trip.arrival)}</strong> (${escapeHtml(arrivalStatus)})`);
+      description.push(`<strong>Ankunft ${escapeHtml(arrivalTime)}</strong> (${escapeHtml(arrivalStatus)})`);
     }
     if (trip.arrival_platform) description.push(`Ankunft Gleis ${escapeHtml(trip.arrival_platform)}`);
   }
@@ -34,18 +40,19 @@ function journeyRow(trip, checkedAt) {
 
   if (checkedAt) description.push(`VRN-Abruf ${formatTime(checkedAt)} Uhr`);
 
-  let status = feedback("Fahrplan");
-  if (trip.cancelled) status = feedback("Fällt aus", { kind: "error" });
+  let status = feedback("Nur Fahrplan");
+  if (cancelled) status = feedback("Fällt aus", { kind: "error" });
   else if (trip.delay === 0) status = feedback("Abfahrt pünktlich", { kind: "success" });
   else if (trip.delay != null) status = feedback(`Abfahrt ${delayLabel(trip.delay)}`, { kind: "warning" });
 
+  else if (saved) status = feedback(`Zuletzt ${delayLabel(observation.delay)}`, { kind: observation.delay > 0 ? "warning" : "success" });
   else if (trip.history_delay != null) {
     status = feedback(`Ø ${delayLabel(trip.history_delay)}`, { kind: "info" });
     status = `<span class="vrn-history" title="Geschätzte Abfahrt aus ${Number(trip.history_days)} von 5 Vortagen">${status}</span>`;
   }
 
   const warnings = [...trip.messages];
-  if (!trip.cancelled && trip.platform && trip.planned_platform && trip.platform !== trip.planned_platform) {
+  if (!cancelled && trip.platform && trip.planned_platform && trip.platform !== trip.planned_platform) {
     warnings.unshift(`Gleiswechsel von ${trip.planned_platform} auf ${trip.platform}`);
   }
   const details = description.length ? `<small>${description.join(" · ")}</small>` : "";
@@ -260,27 +267,35 @@ class VrnSchulbahnCard extends HTMLElement {
     if (this.statsError) return feedback("Statistik konnte nicht geladen werden.", { kind: "error" });
     if (!this.stats) return loadingState("Statistik wird geladen …");
     if (!this.stats.length) return emptyState("Noch keine Verbindungen ausgewählt.");
-    return this.stats.map(({ selection, days }, index) => {
-      const dates = Object.keys(days).sort().reverse();
-      const measured = Object.values(days).filter(item => Number.isFinite(item.delay));
-      const cancelled = dates.filter(day => days[day].cancelled).length;
-      const punctual = measured.filter(item => item.delay <= 0).length;
-      const mean = measured.length ? delayLabel(Math.round(measured.reduce((sum, item) =>
-        sum + item.delay, 0) / measured.length)) : "–";
+    const today = localDate();
+    const byDay = new Map();
+    const summaries = this.stats.map(({ selection, days }) => {
       const title = [selection.time, selection.lines.join(" → "),
         directions.find(item => item.value === selection.direction)?.label].join(" · ");
-      const summary = row({ title: "Ø Abweichung bei Abfahrt " + mean,
-        description: punctual + " von " + measured.length + " ohne Verspätung · " + cancelled + " Ausfälle" });
-      const entries = dates.map(day => {
-        const item = days[day];
-        const description = item.cancelled ? "Fällt aus" : item.delay == null ? "Ohne Echtzeitwert" :
-          "Abfahrt " + delayLabel(item.delay) + (item.arrival_delay == null ? "" : " · Ankunft " + delayLabel(item.arrival_delay));
-        return row({ title: day.split("-").reverse().join("."), description });
-      }).join("");
-      return section({ id: "vrn-stats-" + index, title, content: dates.length ? summary +
-        section({ id: "vrn-days-" + index, title: "Tageshistorie", expanded: false, content: entries }) :
-        emptyState("Noch keine Tagesbeobachtungen.") });
-    }).join("");
+      const values = Object.values(days);
+      const measured = values.filter(item => Number.isFinite(item.delay));
+      const mean = measured.length ? delayLabel(Math.round(measured.reduce((sum, item) =>
+        sum + item.delay, 0) / measured.length)) : "–";
+      for (const [day, item] of Object.entries(days)) {
+        const times = [];
+        if (Number.isFinite(item.delay)) times.push("Abfahrt " + delayLabel(item.delay));
+        if (Number.isFinite(item.arrival_delay)) times.push("Ankunft " + delayLabel(item.arrival_delay));
+        const description = item.cancelled ? "Fällt aus" : times.join(" · ") || "Keine Echtzeitmeldung";
+        if (!byDay.has(day)) byDay.set(day, []);
+        byDay.get(day).push({ title, description });
+      }
+      return row({ title, description: "Ø Abfahrt " + mean + " · " +
+        measured.filter(item => item.delay <= 0).length + " von " + measured.length +
+        " ohne Verspätung · Ausfälle: " + values.filter(item => item.cancelled).length });
+    });
+    const dates = [...byDay.keys()].sort().reverse();
+    const history = dates.map((day, index) => section({
+      id: "vrn-history-" + day, title: (day === today ? "Heute · " : "") + day.split("-").reverse().join("."),
+      expanded: index === 0, content: byDay.get(day).sort((a, b) => a.title.localeCompare(b.title))
+        .map(item => row(item)).join(""),
+    })).join("");
+    return (history || emptyState("Noch keine Tagesbeobachtungen.")) +
+      section({ id: "vrn-summary", title: "Statistik je Verbindung", expanded: false, content: summaries.join("") });
   }
 
   render() {
@@ -327,7 +342,7 @@ class VrnSchulbahnCard extends HTMLElement {
             ? `Fahrt aktuell nicht im VRN-Ergebnis · VRN-Abruf ${formatTime(group.checked_at)} Uhr` : "",
           trailing: remove,
         });
-        if (group?.selected) connections += journeyRow(group.selected, group.checked_at);
+        if (group?.selected) connections += journeyRow(group.selected, group.checked_at, group.observation);
         if (group?.alternatives.length) connections += section({
           id: `vrn-alternatives-${index}`, title: "Alternativen ±10 min",
           content: group.alternatives.map((trip) => journeyRow(trip)).join(""),

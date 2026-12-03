@@ -25,7 +25,7 @@ from .punctuality import apply_history, archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.2.5"
+VERSION = "1.2.6"
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"
@@ -85,7 +85,13 @@ async def async_setup(hass, config):
         snapshot.update(status=status, **details)
         if "groups" in details:
             display_store.async_delay_save(lambda: snapshot["groups"], 5)
-        hass.states.async_set(SENSOR, status, dict(snapshot))
+        display = dict(snapshot)
+        display["groups"] = []
+        for group in snapshot["groups"]:
+            day = timestamp(group["scheduled_at"]).astimezone(ZONE).date().isoformat()
+            record = archive.get(connection_key(route_id, group["selection"]), {}).get(day, {})
+            display["groups"].append({**group, "observation": record})
+        hass.states.async_set(SENSOR, status, display)
 
     async def fetch_journeys(when, direction, realtime):
         origin, destination = settings["origin"], settings["destination"]

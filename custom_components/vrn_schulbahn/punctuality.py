@@ -60,8 +60,13 @@ def archive_groups(archive, route, groups, now, zone):
         if trip:
             if trip["cancelled"]:
                 record = {"cancelled": True}
-            elif trip["estimated"] is not None:
-                record = {"delay": trip["delay"], "arrival_delay": trip["arrival_delay"]}
+            elif trip["delay"] is not None or trip["arrival_delay"] is not None:
+                record.pop("cancelled", None)
+                for field in ("delay", "arrival_delay"):
+                    if trip[field] is not None:
+                        record[field] = trip[field]
+                if trip["arrival_delay"] is not None:
+                    record["arrival"] = trip["arrival"]
         if key not in days or record != previous:
             days[key] = record
             changed = True
