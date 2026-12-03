@@ -11,11 +11,11 @@ function delayLabel(minutes) {
   return `${minutes > 0 ? "+" : ""}${minutes} min`;
 }
 
-function journeyRow(trip, selected = false) {
+function journeyRow(trip, checkedAt) {
   const time = trip.estimated ?? trip.planned;
-  const title = `${selected ? "Beobachtet · " : ""}Abfahrt ${time} · ${trip.lines.join(" → ")}`;
+  const planned = time !== trip.scheduled ? ` (geplant ${trip.scheduled})` : "";
+  const title = `Abfahrt ${time}${planned} · ${trip.lines.join(" → ")}`;
   const description = [];
-  if (time !== trip.scheduled) description.push(`Abfahrt geplant ${trip.scheduled}`);
   if (trip.arrival && !trip.cancelled) {
     const arrivalStatus = trip.arrival_delay == null ? "Fahrplan"
       : trip.arrival_delay === 0 ? "pünktlich" : delayLabel(trip.arrival_delay);
@@ -26,6 +26,8 @@ function journeyRow(trip, selected = false) {
     const changes = trip.lines.length - 1;
     description.push(changes === 1 ? "1 Umstieg" : `${changes} Umstiege`);
   }
+
+  if (checkedAt) description.push(`VRN-Abruf ${formatTime(checkedAt)} Uhr`);
 
   let status = feedback("Abfahrt: keine Prognose");
   if (trip.cancelled) status = feedback("Fällt aus", { kind: "error" });
@@ -46,6 +48,7 @@ const directions = [
 ];
 const sameConnection = (a, b) => a.direction === b.direction && a.time === b.time
   && a.lines.length === b.lines.length && a.lines.every((line, index) => line === b.lines[index]);
+const routeHeading = (text, hasReturn) => hasReturn ? text.replace(/→|->/, "↔") : text;
 const localDate = () => new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(new Date());
@@ -203,7 +206,10 @@ class VrnSchulbahnCard extends HTMLElement {
     });
     const note = this.actionError || labels[status] || (!entity ? "VRN-Sensor fehlt." : "");
     const choose = iconButton({ icon: "settings", label: "Verbindungen auswählen", action: "choose" });
-    let content = this.config.route ? row({ title: this.config.route }) : "";
+    const hasReturn = this.selections.some((selection) => selection.direction === "return");
+    const title = routeHeading(this.config.title, hasReturn);
+    const route = routeHeading(this.config.route, hasReturn);
+    let content = route ? row({ title: route }) : "";
     if (note && (this.selections.length || status !== "idle")) {
       const error = this.actionError || ["fetch_error", "calendar_error", "unavailable"].includes(status);
       content += feedback(note, { kind: error ? "error" : "info" });
@@ -222,13 +228,11 @@ class VrnSchulbahnCard extends HTMLElement {
         }) : "";
         if (remove || !group?.selected) connections += row({
           title: `${selection.time} · ${selection.lines.join(" → ")}`,
-          description: !group ? "Beobachtet" : !group.selected ? "Fahrt aktuell nicht im VRN-Ergebnis" : "",
+          description: !group ? "Beobachtet" : !group.selected
+            ? `Fahrt aktuell nicht im VRN-Ergebnis · VRN-Abruf ${formatTime(group.checked_at)} Uhr` : "",
           trailing: remove,
         });
-        if (group?.selected) connections += journeyRow(group.selected, true);
-        if (group?.checked_at) connections += row({
-          title: `VRN-Abruf ${formatTime(group.checked_at)} Uhr`,
-        });
+        if (group?.selected) connections += journeyRow(group.selected, group.checked_at);
         if (group?.alternatives.length) connections += section({
           id: `vrn-alternatives-${index}`, title: "Alternativen ±10 min",
           content: group.alternatives.map((trip) => journeyRow(trip)).join(""),
@@ -242,7 +246,7 @@ class VrnSchulbahnCard extends HTMLElement {
       (fold) => [fold.getAttribute("aria-controls"), fold.getAttribute("aria-expanded")]));
     const expanded = folds.get("vrn-departures-content") !== "false";
     this.shadowRoot.innerHTML = `<style>${UI_CSS}</style><ha-card>${section({
-      id: "vrn-departures", title: this.config.title, trailing: choose + action, content, expanded,
+      id: "vrn-departures", title, trailing: choose + action, content, expanded,
     })}</ha-card>`;
     for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
       const id = fold.getAttribute("aria-controls");
