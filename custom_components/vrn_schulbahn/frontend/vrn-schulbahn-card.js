@@ -43,11 +43,6 @@ function journeyRow(trip, checkedAt, observation = {}) {
   else if (trip.delay != null) status = feedback(`Abfahrt ${delayLabel(trip.delay)}`, { kind: "warning" });
 
   else if (saved) status = feedback(`Zuletzt ${delayLabel(observation.delay)}`, { kind: observation.delay > 0 ? "warning" : "success" });
-  else if (trip.history_delay != null) {
-    status = feedback(`Ø ${delayLabel(trip.history_delay)}`, { kind: "info" });
-    status = `<span class="vrn-history" title="Geschätzte Abfahrt aus ${Number(trip.history_days)} von 5 Vortagen">${status}</span>`;
-  }
-
   const warnings = [...trip.messages];
   if (!cancelled && trip.platform && trip.planned_platform && trip.platform !== trip.planned_platform) {
     warnings.unshift(`Gleiswechsel von ${trip.planned_platform} auf ${trip.platform}`);
@@ -73,7 +68,6 @@ function returnHeading(title, route) {
 
 const cardCss = `
   .vrn-journey > .toolbar { flex: 0 0 min(10rem, 42%); }
-  .vrn-history { display: block; width: 100%; }
   .vrn-journey > .toolbar .fui-feedback { white-space: nowrap; padding-inline: 4px; }
   .vrn-journey .fui-feedback { box-sizing: border-box; width: 100%; text-align: center; }
 `;
@@ -138,8 +132,13 @@ class VrnSchulbahnCard extends HTMLElement {
         this.choosing = !this.choosing;
         this.render();
       }
+      if (action === "journeys") {
+        this.showStats = false;
+        this.choosing = false;
+        this.render();
+      }
       if (action === "statistics") {
-        this.showStats = !this.showStats;
+        this.showStats = true;
         this.choosing = false;
         this.render();
         if (this.showStats) this.loadStats();
@@ -271,8 +270,6 @@ class VrnSchulbahnCard extends HTMLElement {
         directions.find(item => item.value === selection.direction)?.label].join(" · ");
       const values = Object.values(days);
       const measured = values.filter(item => Number.isFinite(item.delay));
-      const mean = measured.length ? delayLabel(Math.round(measured.reduce((sum, item) =>
-        sum + item.delay, 0) / measured.length)) : "–";
       for (const [day, item] of Object.entries(days)) {
         const times = [];
         if (Number.isFinite(item.delay)) times.push("Abfahrt " + delayLabel(item.delay));
@@ -281,7 +278,7 @@ class VrnSchulbahnCard extends HTMLElement {
         if (!byDay.has(day)) byDay.set(day, []);
         byDay.get(day).push({ title, description });
       }
-      return row({ title, description: "Ø Abfahrt " + mean + " · " +
+      return row({ title, description:
         measured.filter(item => item.delay <= 0).length + " von " + measured.length +
         " ohne Verspätung · Ausfälle: " + values.filter(item => item.cancelled).length });
     });
@@ -340,18 +337,17 @@ class VrnSchulbahnCard extends HTMLElement {
           trailing: remove,
         });
         if (group?.selected) connections += journeyRow(group.selected, group.checked_at, group.observation);
-        if (group?.alternatives.length) connections += section({
-          id: `vrn-alternatives-${index}`, title: "Alternativen ±10 min",
-          content: group.alternatives.map((trip) => journeyRow(trip)).join(""),
-        });
       }
       if (direction.value === "outbound") content += connections;
       else if (connections) returnSection = section({
         id: "vrn-return", title: returnHeading(title, route), content: connections,
       });
     }
-    const statsButton = iconButton({ icon: "journey-statistics", label: this.showStats ?
-      "Zurück zu den Abfahrten" : "Verbindungsstatistik", action: "statistics", disabled: !this.ha });
+    const journeysButton = `<button type="button" class="edit-button" data-action="journeys"
+      aria-label="Fahrten" title="Fahrten" aria-pressed="${!this.showStats && !this.choosing}">
+      <ha-icon icon="mdi:train" aria-hidden="true"></ha-icon></button>`;
+    const statsButton = iconButton({ icon: "journey-statistics", label: "Verbindungsstatistik",
+      action: "statistics", pressed: Boolean(this.showStats), disabled: !this.ha });
     if (this.showStats) {
       content = this.statisticsView();
       returnSection = "";
@@ -360,7 +356,7 @@ class VrnSchulbahnCard extends HTMLElement {
       (fold) => [fold.getAttribute("aria-controls"), fold.getAttribute("aria-expanded")]));
     const expanded = folds.get("vrn-departures-content") !== "false";
     this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card>${section({
-      id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : title, trailing: statsButton + choose + action, content, expanded,
+      id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : title, trailing: journeysButton + statsButton + choose + action, content, expanded,
     })}${returnSection}</ha-card>`;
     for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
       const id = fold.getAttribute("aria-controls");

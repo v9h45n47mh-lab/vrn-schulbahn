@@ -5,7 +5,6 @@ from datetime import datetime, time, timedelta, timezone
 from .efa import timestamp
 
 LEAD = timedelta(minutes=30)
-NEARBY = timedelta(minutes=10)
 
 
 def scheduled_at(selection, day, zone):
@@ -30,8 +29,4 @@ def monitor_group(selection, scheduled, trips, previous_reference=None):
         "scheduled_at": scheduled.isoformat(),
         "reference": reference.isoformat(),
         "selected": selected,
-        "alternatives": [
-            trip for trip in trips if trip is not selected
-            and abs(timestamp(trip["departure"]) - reference) <= NEARBY
-        ],
     }
