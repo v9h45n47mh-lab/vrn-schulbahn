@@ -51,6 +51,8 @@ Die Auswahl gilt wiederkehrend an Schultagen und lässt sich über das
 Entfernen-Symbol jederzeit ändern. Die Rückfahrt verwendet Start und Ziel
 in umgekehrter Reihenfolge.
 
+Fünf Minuten nach der Ankunft wechselt jede gespeicherte Verbindung zum Fahrplan des Folgetags.
+
 Der automatische Abruf beginnt je Fahrt 30 Minuten vor der Soll-Abfahrt.
 Er erfolgt auch während der Fahrt minütlich bis zur Ankunft. Die aktuelle
 VRN-Ankunftsprognose bestimmt das Ende, ersatzweise die planmäßige Ankunft. Schulfreie Tage werden laut den konfigurierten

@@ -25,7 +25,8 @@ from .punctuality import apply_history, archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.2.8"
+VERSION = "1.2.9"
+NEXT_DAY_DELAY = timedelta(minutes=5)
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"
@@ -153,14 +154,14 @@ async def async_setup(hass, config):
             service_day = day
             yesterday = day - timedelta(days=1)
             _, prior = lookup(yesterday)
-            if prior and prior.get("arrival_at") and now < timestamp(prior["arrival_at"]) + timedelta(hours=3):
+            if prior and prior.get("arrival_at") and now < timestamp(prior["arrival_at"]) + NEXT_DAY_DELAY:
                 service_day = yesterday
             planned, group = lookup(service_day)
             tomorrow = day + timedelta(days=1)
             next_planned, preview = lookup(tomorrow)
             arrival = timestamp(group.get("arrival_at")) if group else None
             due_check = arrival and now >= arrival and not group.get("arrival_checked")
-            rollover = arrival and now >= arrival + timedelta(hours=3) and not due_check
+            rollover = arrival and now >= arrival + NEXT_DAY_DELAY and not due_check
             preview_due = service_day == day and rollover and not preview
             if service_day == day and (preview or preview_due or is_active(now, next_planned, next_planned)):
                 planned, group, service_day = next_planned, preview, tomorrow
@@ -173,8 +174,8 @@ async def async_setup(hass, config):
                 active = False
             overnight_due = (service_day == day and not group and prior and prior.get("arrival_at")
                              and timestamp(prior["arrival_at"]).astimezone(ZONE).date() == day
-                             and now >= timestamp(prior["arrival_at"]) + timedelta(hours=3))
-            bootstrap = service_day == day and day.weekday() < 5 and group is None and now >= planned + timedelta(hours=3)
+                             and now >= timestamp(prior["arrival_at"]) + NEXT_DAY_DELAY)
+            bootstrap = service_day == day and day.weekday() < 5 and group is None and now >= planned + NEXT_DAY_DELAY
             if manual or active or due_check or preview_due or overnight_due or bootstrap:
                 targets.append((selection, planned, reference, service_day, bool(preview_due or due_check or overnight_due)))
         return targets
@@ -308,7 +309,7 @@ async def async_setup(hass, config):
                 group for group in snapshot["groups"]
                 if timestamp(group["scheduled_at"]).astimezone(ZONE).date() >= local.date()
                 or timestamp(group["reference"]) >= now
-                or (group.get("arrival_at") and now < timestamp(group["arrival_at"]) + timedelta(hours=3, minutes=2))
+                or (group.get("arrival_at") and now < timestamp(group["arrival_at"]) + NEXT_DAY_DELAY + timedelta(minutes=2))
             ]
             if len(groups) != len(snapshot["groups"]):
                 publish("ready" if groups else "idle", groups=groups,
