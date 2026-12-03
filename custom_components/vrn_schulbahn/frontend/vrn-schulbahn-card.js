@@ -17,7 +17,7 @@ function journeyRow(trip, checkedAt) {
   const line = escapeHtml(trip.lines.join(" → "));
   const departurePlatform = trip.platform && !trip.cancelled
     ? ` · Abfahrt Gleis ${escapeHtml(trip.platform)}` : "";
-  const title = `<strong>Abfahrt ${escapeHtml(time)}</strong>${planned} · <strong>${line}</strong>${departurePlatform}`;
+  const title = `<strong>${tomorrowPrefix(trip.departure ?? trip.scheduled_at)}Abfahrt ${escapeHtml(time)}</strong>${planned} · <strong>${line}</strong>${departurePlatform}`;
   const description = [];
   if (!trip.cancelled) {
     if (trip.arrival) {
@@ -73,9 +73,19 @@ const cardCss = `
   .vrn-journey > .toolbar .fui-feedback { white-space: nowrap; padding-inline: 4px; }
   .vrn-journey .fui-feedback { box-sizing: border-box; width: 100%; text-align: center; }
 `;
-const localDate = () => new Intl.DateTimeFormat("sv-SE", {
+const berlinDay = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit",
-}).format(new Date());
+});
+const localDate = () => berlinDay.format(new Date());
+
+function tomorrowPrefix(departure, today = localDate()) {
+  if (!departure) return "";
+  const day = new Date(departure);
+  if (!Number.isFinite(day.getTime())) return "";
+  const next = new Date(today + "T00:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  return berlinDay.format(day) === next.toISOString().slice(0, 10) ? "Morgen · " : "";
+}
 
 class VrnSchulbahnCard extends HTMLElement {
   constructor() {
@@ -109,6 +119,14 @@ class VrnSchulbahnCard extends HTMLElement {
   }
 
   connectedCallback() {
+    this.displayDay = localDate();
+    this.dayTimer = setInterval(() => {
+      const day = localDate();
+      if (day !== this.displayDay) {
+        this.displayDay = day;
+        this.render();
+      }
+    }, 1000 * 30);
     this.unbind = bindUI(this.shadowRoot, ({ action, data }) => {
       if (action === "refresh") this.refresh();
       if (action === "choose") {
@@ -130,6 +148,7 @@ class VrnSchulbahnCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    clearInterval(this.dayTimer);
     this.unbind?.();
   }
 
@@ -303,7 +322,7 @@ class VrnSchulbahnCard extends HTMLElement {
           disabled: this.editing, data: { index },
         }) : "";
         if (remove || !group?.selected) connections += row({
-          title: `${selection.time} · ${selection.lines.join(" → ")}`,
+          title: `${tomorrowPrefix(group?.scheduled_at)}${selection.time} · ${selection.lines.join(" → ")}`,
           description: !group ? "Beobachtet" : !group.selected
             ? `Fahrt aktuell nicht im VRN-Ergebnis · VRN-Abruf ${formatTime(group.checked_at)} Uhr` : "",
           trailing: remove,
