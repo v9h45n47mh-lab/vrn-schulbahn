@@ -104,6 +104,7 @@ def select_journeys(payloads, start, end, zone):
                 "delay": round((prediction - scheduled).total_seconds() / 60) if prediction else None,
                 "arrival": arrival.astimezone(zone).strftime("%H:%M") if arrival else None,
                 "arrival_delay": arrival_delay,
+                "arrival_platform": transit[-1]["destination"].get("properties", {}).get("platformName"),
                 "platform": properties.get("platformName"),
                 "planned_platform": properties.get("plannedPlatformName"),
                 "cancelled": is_cancelled,

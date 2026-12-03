@@ -1,5 +1,5 @@
 import {
-  UI_CSS, bindUI, button, emptyState, feedback, field, iconButton, loadingState, row, section, selectField,
+  UI_CSS, bindUI, button, emptyState, escapeHtml, feedback, field, iconButton, loadingState, row, section, selectField,
 } from "./family-ui/1.16.1/family-ui.js";
 
 const clock = new Intl.DateTimeFormat("de-DE", {
@@ -13,15 +13,20 @@ function delayLabel(minutes) {
 
 function journeyRow(trip, checkedAt) {
   const time = trip.estimated ?? trip.planned;
-  const planned = time !== trip.scheduled ? ` (geplant ${trip.scheduled})` : "";
-  const title = `Abfahrt ${time}${planned} · ${trip.lines.join(" → ")}`;
+  const planned = time !== trip.scheduled ? ` (geplant ${escapeHtml(trip.scheduled)})` : "";
+  const line = escapeHtml(trip.lines.join(" → "));
+  const departurePlatform = trip.platform && !trip.cancelled
+    ? ` · Abfahrt Gleis ${escapeHtml(trip.platform)}` : "";
+  const title = `<strong>Abfahrt ${escapeHtml(time)}</strong>${planned} · <strong>${line}</strong>${departurePlatform}`;
   const description = [];
-  if (trip.arrival && !trip.cancelled) {
-    const arrivalStatus = trip.arrival_delay == null ? "Fahrplan"
-      : trip.arrival_delay === 0 ? "pünktlich" : delayLabel(trip.arrival_delay);
-    description.push(`Ankunft ${trip.arrival} (${arrivalStatus})`);
+  if (!trip.cancelled) {
+    if (trip.arrival) {
+      const arrivalStatus = trip.arrival_delay == null ? "Fahrplan"
+        : trip.arrival_delay === 0 ? "pünktlich" : delayLabel(trip.arrival_delay);
+      description.push(`<strong>Ankunft ${escapeHtml(trip.arrival)}</strong> (${escapeHtml(arrivalStatus)})`);
+    }
+    if (trip.arrival_platform) description.push(`Ankunft Gleis ${escapeHtml(trip.arrival_platform)}`);
   }
-  if (trip.platform && !trip.cancelled) description.push(`Gleis ${trip.platform}`);
   if (trip.lines.length > 1) {
     const changes = trip.lines.length - 1;
     description.push(changes === 1 ? "1 Umstieg" : `${changes} Umstiege`);
@@ -38,7 +43,8 @@ function journeyRow(trip, checkedAt) {
   if (!trip.cancelled && trip.platform && trip.planned_platform && trip.platform !== trip.planned_platform) {
     warnings.unshift(`Gleiswechsel von ${trip.planned_platform} auf ${trip.platform}`);
   }
-  return row({ title, description: description.join(" · "), trailing: status }) +
+  const details = description.length ? `<small>${description.join(" · ")}</small>` : "";
+  return `<div class="setting-row vrn-journey"><div class="row-text"><div>${title}</div>${details}</div><div class="toolbar">${status}</div></div>` +
     warnings.map((warning) => feedback(warning, { kind: "warning" })).join("");
 }
 
@@ -48,7 +54,18 @@ const directions = [
 ];
 const sameConnection = (a, b) => a.direction === b.direction && a.time === b.time
   && a.lines.length === b.lines.length && a.lines.every((line, index) => line === b.lines[index]);
-const routeHeading = (text, hasReturn) => hasReturn ? text.replace(/→|->/, "↔") : text;
+function returnHeading(title, route) {
+  for (const text of [route, title]) {
+    const stops = text.split(/\s*(?:→|->|↔)\s*/);
+    if (stops.length === 2 && stops.every(Boolean)) return `${stops[1]} → ${stops[0]}`;
+  }
+  return "Rückfahrt";
+}
+
+const cardCss = `
+  .vrn-journey > .toolbar { flex: 0 0 min(10rem, 42%); }
+  .vrn-journey .fui-feedback { box-sizing: border-box; width: 100%; text-align: center; }
+`;
 const localDate = () => new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(new Date());
@@ -206,9 +223,7 @@ class VrnSchulbahnCard extends HTMLElement {
     });
     const note = this.actionError || labels[status] || (!entity ? "VRN-Sensor fehlt." : "");
     const choose = iconButton({ icon: "settings", label: "Verbindungen auswählen", action: "choose" });
-    const hasReturn = this.selections.some((selection) => selection.direction === "return");
-    const title = routeHeading(this.config.title, hasReturn);
-    const route = routeHeading(this.config.route, hasReturn);
+    const { title, route } = this.config;
     let content = route ? row({ title: route }) : "";
     if (note && (this.selections.length || status !== "idle")) {
       const error = this.actionError || ["fetch_error", "calendar_error", "unavailable"].includes(status);
@@ -217,6 +232,7 @@ class VrnSchulbahnCard extends HTMLElement {
     if (busy) content += loadingState("VRN-Daten werden abgerufen …");
     if (this.choosing) content += this.chooser();
     if (!this.selections.length) content += emptyState("Wähle die Verbindungen aus, die du beobachten möchtest.");
+    let returnSection = "";
     for (const direction of directions) {
       let connections = "";
       for (const [index, selection] of this.selections.entries()) {
@@ -238,16 +254,17 @@ class VrnSchulbahnCard extends HTMLElement {
           content: group.alternatives.map((trip) => journeyRow(trip)).join(""),
         });
       }
-      if (connections) content += section({
-        id: `vrn-${direction.value}`, title: direction.label, content: connections,
+      if (direction.value === "outbound") content += connections;
+      else if (connections) returnSection = section({
+        id: "vrn-return", title: returnHeading(title, route), content: connections,
       });
     }
     const folds = new Map(Array.from(this.shadowRoot.querySelectorAll(".settings-fold"),
       (fold) => [fold.getAttribute("aria-controls"), fold.getAttribute("aria-expanded")]));
     const expanded = folds.get("vrn-departures-content") !== "false";
-    this.shadowRoot.innerHTML = `<style>${UI_CSS}</style><ha-card>${section({
+    this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card>${section({
       id: "vrn-departures", title, trailing: choose + action, content, expanded,
-    })}</ha-card>`;
+    })}${returnSection}</ha-card>`;
     for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
       const id = fold.getAttribute("aria-controls");
       if (folds.get(id) === "false") {
