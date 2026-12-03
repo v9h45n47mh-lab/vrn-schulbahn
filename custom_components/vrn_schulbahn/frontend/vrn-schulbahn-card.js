@@ -37,7 +37,7 @@ function journeyRow(trip, checkedAt, observation = {}) {
 
   if (checkedAt) description.push(`VRN-Abruf ${formatTime(checkedAt)} Uhr`);
 
-  let status = feedback("Nur Fahrplan");
+  let status = "";
   if (cancelled) status = feedback("Fällt aus", { kind: "error" });
   else if (trip.delay === 0) status = feedback("Abfahrt pünktlich", { kind: "success" });
   else if (trip.delay != null) status = feedback(`Abfahrt ${delayLabel(trip.delay)}`, { kind: "warning" });
@@ -67,6 +67,8 @@ function returnHeading(title, route) {
 }
 
 const cardCss = `
+  .vrn-nav { display: flex; align-items: center; padding: 4px 8px; }
+  .vrn-nav > :first-child { margin-inline-end: auto; }
   .vrn-journey > .toolbar { flex: 0 0 min(10rem, 42%); }
   .vrn-journey > .toolbar .fui-feedback { white-space: nowrap; padding-inline: 4px; }
   .vrn-journey .fui-feedback { box-sizing: border-box; width: 100%; text-align: center; }
@@ -355,8 +357,8 @@ class VrnSchulbahnCard extends HTMLElement {
     const folds = new Map(Array.from(this.shadowRoot.querySelectorAll(".settings-fold"),
       (fold) => [fold.getAttribute("aria-controls"), fold.getAttribute("aria-expanded")]));
     const expanded = folds.get("vrn-departures-content") !== "false";
-    this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card>${section({
-      id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : title, trailing: journeysButton + statsButton + choose + action, content, expanded,
+    this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card><nav class="vrn-nav" aria-label="Schulbahn">${journeysButton}${statsButton}${choose}${action}</nav>${section({
+      id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : title, content, expanded,
     })}${returnSection}</ha-card>`;
     for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
       const id = fold.getAttribute("aria-controls");
