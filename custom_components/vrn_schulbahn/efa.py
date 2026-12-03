@@ -84,6 +84,8 @@ def select_journeys(payloads, start, end, zone):
                 if legs[-1].get("isRealtimeControlled") or arrival_estimate != arrival_planned
                 else None
             )
+            arrival_actual = timestamp(destination.get("arrivalTimeActual"))
+            arrival_prediction = arrival_actual or arrival_prediction
             arrival = arrival_prediction or arrival_planned or arrival_scheduled
             arrival_delay = (
                 round((arrival_prediction - arrival_scheduled).total_seconds() / 60)
@@ -104,6 +106,8 @@ def select_journeys(payloads, start, end, zone):
                 "delay": round((prediction - scheduled).total_seconds() / 60) if prediction else None,
                 "arrival": arrival.astimezone(zone).strftime("%H:%M") if arrival else None,
                 "arrival_delay": arrival_delay,
+                "arrival_at": arrival.isoformat() if arrival else None,
+                "arrival_actual": arrival_actual is not None,
                 "arrival_platform": transit[-1]["destination"].get("properties", {}).get("platformName"),
                 "platform": properties.get("platformName"),
                 "planned_platform": properties.get("plannedPlatformName"),
