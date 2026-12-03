@@ -25,7 +25,7 @@ from .punctuality import apply_history, archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.2.7"
+VERSION = "1.2.8"
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"
@@ -166,7 +166,11 @@ async def async_setup(hass, config):
                 planned, group, service_day = next_planned, preview, tomorrow
                 due_check = False
             reference = timestamp(group["reference"]) if group else planned
-            active = service_day.weekday() < 5 and is_active(now, planned, reference)
+            arrival = timestamp(group.get("arrival_at")) if group else None
+            window_end = arrival or reference
+            active = service_day.weekday() < 5 and is_active(now, planned, window_end)
+            if group and group.get("arrival_actual") and arrival and now > arrival:
+                active = False
             overnight_due = (service_day == day and not group and prior and prior.get("arrival_at")
                              and timestamp(prior["arrival_at"]).astimezone(ZONE).date() == day
                              and now >= timestamp(prior["arrival_at"]) + timedelta(hours=3))

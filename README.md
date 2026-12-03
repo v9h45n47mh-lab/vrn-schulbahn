@@ -52,8 +52,8 @@ Entfernen-Symbol jederzeit ändern. Die Rückfahrt verwendet Start und Ziel
 in umgekehrter Reihenfolge.
 
 Der automatische Abruf beginnt je Fahrt 30 Minuten vor der Soll-Abfahrt.
-Er erfolgt minütlich bis zur Abfahrt, bei bekannter Verspätung bis zur
-prognostizierten Abfahrt. Schulfreie Tage werden laut den konfigurierten
+Er erfolgt auch während der Fahrt minütlich bis zur Ankunft. Die aktuelle
+VRN-Ankunftsprognose bestimmt das Ende, ersatzweise die planmäßige Ankunft. Schulfreie Tage werden laut den konfigurierten
 Kalendern übersprungen. Das Rundpfeil-Symbol ruft die Auswahl für heute
 manuell ab.
 
