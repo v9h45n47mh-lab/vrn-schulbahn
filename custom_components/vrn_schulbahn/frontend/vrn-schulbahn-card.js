@@ -314,34 +314,37 @@ class VrnSchulbahnCard extends HTMLElement {
     const note = this.actionError || labels[status] || (!entity ? "VRN-Sensor fehlt." : "");
     const choose = iconButton({ icon: "settings", label: "Verbindungen auswählen", action: "choose" });
     const { title, route } = this.config;
-    let content = route ? row({ title: route }) : "";
+    let content = route && !this.choosing ? row({ title: route }) : "";
     if (note && (this.selections.length || status !== "idle")) {
       const error = this.actionError || ["fetch_error", "calendar_error", "unavailable"].includes(status);
       content += feedback(note, { kind: error ? "error" : "info" });
     }
     if (busy) content += loadingState("VRN-Daten werden abgerufen …");
-    if (this.choosing) content += this.chooser();
+    const selectionPanel = this.choosing ? this.chooser() : "";
     if (!this.selections.length) content += emptyState("Wähle die Verbindungen aus, die du beobachten möchtest.");
+    const selectionNotice = this.choosing ? content : "";
+    if (this.choosing) content = "";
     let returnSection = "";
     for (const direction of directions) {
       let connections = "";
       for (const [index, selection] of this.selections.entries()) {
         if (selection.direction !== direction.value) continue;
+        if (this.choosing) {
+          connections += row({ title: `${selection.time} ${selection.lines.join(" → ")}`,
+            trailing: iconButton({ icon: "close", label: "Verbindung nicht mehr beobachten",
+              action: "remove-trip", disabled: this.editing, data: { index } }) });
+          continue;
+        }
         const group = (data.groups ?? []).filter((item) => sameConnection(selection, item.selection)).at(-1);
-        const remove = this.choosing ? iconButton({
-          icon: "close", label: "Verbindung nicht mehr beobachten", action: "remove-trip",
-          disabled: this.editing, data: { index },
-        }) : "";
-        if (remove || !group?.selected) connections += row({
+        if (!group?.selected) connections += row({
           title: `${tomorrowPrefix(group?.scheduled_at)}${selection.time} · ${selection.lines.join(" → ")}`,
           description: !group ? "Beobachtet" : !group.selected
             ? `Fahrt aktuell nicht im VRN-Ergebnis · VRN-Abruf ${formatTime(group.checked_at)} Uhr` : "",
-          trailing: remove,
         });
         if (group?.selected) connections += journeyRow(group.selected, group.checked_at, group.observation);
       }
       if (direction.value === "outbound") content += connections;
-      else if (connections) returnSection = section({
+      else if (connections || this.choosing) returnSection = section({
         id: "vrn-return", title: returnHeading(title, route), content: connections,
       });
     }
@@ -357,8 +360,8 @@ class VrnSchulbahnCard extends HTMLElement {
     const folds = new Map(Array.from(this.shadowRoot.querySelectorAll(".settings-fold"),
       (fold) => [fold.getAttribute("aria-controls"), fold.getAttribute("aria-expanded")]));
     const expanded = folds.get("vrn-departures-content") !== "false";
-    this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card><nav class="vrn-nav" aria-label="Schulbahn">${journeysButton}${statsButton}${choose}${action}</nav>${section({
-      id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : title, content, expanded,
+    this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card><nav class="vrn-nav" aria-label="Schulbahn">${journeysButton}${statsButton}${choose}${action}</nav>${selectionPanel}${selectionNotice}${section({
+      id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : this.choosing ? (route || title) : title, content, expanded,
     })}${returnSection}</ha-card>`;
     for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
       const id = fold.getAttribute("aria-controls");
