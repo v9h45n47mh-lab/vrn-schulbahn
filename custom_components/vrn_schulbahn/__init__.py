@@ -25,7 +25,7 @@ from .punctuality import apply_history, archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.2.6"
+VERSION = "1.2.7"
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"

@@ -13,14 +13,11 @@ function delayLabel(minutes) {
 
 function journeyRow(trip, checkedAt, observation = {}) {
   const saved = trip.delay == null && Number.isFinite(observation.delay);
-  const savedTime = saved ? formatTime(Date.parse(trip.scheduled_at) + observation.delay * 60000) : null;
   const cancelled = trip.cancelled || (trip.delay == null && trip.arrival_delay == null && observation.cancelled);
-  const time = trip.estimated ?? savedTime ?? trip.history_time ?? trip.planned;
-  const planned = time !== trip.scheduled ? ` (geplant ${escapeHtml(trip.scheduled)})` : "";
   const line = escapeHtml(trip.lines.join(" → "));
   const departurePlatform = trip.platform && !cancelled
     ? ` · Abfahrt Gleis ${escapeHtml(trip.platform)}` : "";
-  const title = `<strong>${tomorrowPrefix(trip.departure ?? trip.scheduled_at)}Abfahrt ${escapeHtml(time)}</strong>${planned} · <strong>${line}</strong>${departurePlatform}`;
+  const title = `<strong>${tomorrowPrefix(trip.scheduled_at)}Abfahrt ${escapeHtml(trip.scheduled)}</strong> · <strong>${line}</strong>${departurePlatform}`;
   const description = [];
   if (!cancelled) {
     const storedArrival = trip.arrival_delay == null && Number.isFinite(observation.arrival_delay);
