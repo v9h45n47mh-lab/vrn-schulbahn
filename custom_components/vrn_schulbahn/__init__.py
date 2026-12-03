@@ -1,6 +1,6 @@
 """VRN Schulbahn Home Assistant integration."""
 import asyncio
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import logging
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,15 +11,19 @@ import voluptuous as vol
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .efa import select_journeys
+from .efa import select_journeys, timestamp
+from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"
@@ -47,19 +51,32 @@ async def async_setup(hass, config):
     calendars = settings["school_free_calendars"]
     session = async_get_clientsession(hass)
     lock = asyncio.Lock()
-    snapshot = {"departures": []}
+    store = Store(hass, 1, f"{DOMAIN}.selections")
+    selections = (await store.async_load() or {}).get("selections", [])
+    snapshot = {"selections": selections, "groups": []}
+    directions = ("outbound", "return")
+    time_schema = vol.Match(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    selection_schema = {
+        vol.Required("direction"): vol.In(directions),
+        vol.Required("time"): time_schema,
+        vol.Required("lines"): vol.All([vol.All(str, vol.Length(min=1, max=50))],
+                                      vol.Length(min=1, max=12)),
+    }
 
     def publish(status, **details):
         snapshot.update(status=status, **details)
         hass.states.async_set(SENSOR, status, dict(snapshot))
 
-    async def fetch_journeys(when):
+    async def fetch_journeys(when, direction, realtime):
+        origin, destination = settings["origin"], settings["destination"]
+        if direction == "return":
+            origin, destination = destination, origin
         local = when.astimezone(ZONE)
         params = {
-            "outputFormat": "RapidJSON", "name_origin": settings["origin"],
-            "type_origin": "stop", "name_destination": settings["destination"],
+            "outputFormat": "RapidJSON", "name_origin": origin,
+            "type_origin": "stop", "name_destination": destination,
             "type_destination": "stop", "itdDate": local.strftime("%Y%m%d"),
-            "itdTime": local.strftime("%H%M"), "useRealtime": "1",
+            "itdTime": local.strftime("%H%M"), "useRealtime": "1" if realtime else "0",
             "locationServerActive": "1", "calcNumberOfTrips": "8",
             "tripReductionMacro": "1",
         }
@@ -67,68 +84,157 @@ async def async_setup(hass, config):
             response.raise_for_status()
             return await response.json(content_type=None)
 
+    async def query(anchors, direction, realtime, start, end):
+        payloads = await asyncio.gather(*(
+            fetch_journeys(anchor, direction, realtime) for anchor in sorted(set(anchors))
+        ), return_exceptions=True)
+        for payload in payloads:
+            if isinstance(payload, Exception):
+                raise payload
+        return select_journeys(payloads, start, end, ZONE)
+
+    async def load_timetable(call):
+        try:
+            day = date.fromisoformat(call.data["date"])
+            start = scheduled_at({"time": call.data["time"]}, day, ZONE)
+            end = start + timedelta(hours=2)
+            trips = await query(
+                [start + timedelta(minutes=minutes) for minutes in (0, 30, 60, 90, 120)],
+                call.data["direction"], False, start, end,
+            )
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as error:
+            raise HomeAssistantError("Der VRN-Fahrplan konnte nicht geladen werden.") from error
+        return {"trips": [
+            {"time": trip["scheduled"], "lines": trip["lines"], "arrival": trip["arrival"]}
+            for trip in trips if timestamp(trip["scheduled_at"]).astimezone(ZONE).date() == day
+        ]}
+
+    def current_targets(now, manual):
+        day = now.astimezone(ZONE).date()
+        previous = {
+            (group["selection"]["direction"], group["selection"]["time"],
+             tuple(group["selection"]["lines"]), group["scheduled_at"]): group
+            for group in snapshot["groups"]
+        }
+        targets = []
+        for selection in selections:
+            # Include the following day when a departure's lead time crosses midnight.
+            for service_day in (day - timedelta(days=1), day, day + timedelta(days=1)):
+                planned = scheduled_at(selection, service_day, ZONE)
+                key = (selection["direction"], selection["time"],
+                       tuple(selection["lines"]), planned.isoformat())
+                group = previous.get(key)
+                reference = timestamp(group["reference"]) if group else planned
+                active = (service_day.weekday() < 5
+                          and is_active(now, planned, reference))
+                if active or (manual and service_day == day):
+                    targets.append((selection, planned, reference, service_day))
+        return targets
+
+    async def is_school_day(day):
+        if any(hass.states.get(entity) is None or
+               hass.states.get(entity).state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+               for entity in calendars):
+            raise HomeAssistantError("Schulkalender nicht verfügbar")
+        midnight = datetime.combine(day, time.min, ZONE)
+        events = await hass.services.async_call(
+            "calendar", "get_events",
+            {"entity_id": calendars, "start_date_time": midnight.isoformat(),
+             "end_date_time": (midnight + timedelta(days=1)).isoformat()},
+            blocking=True, return_response=True,
+        )
+        return not any(events[entity]["events"] for entity in calendars)
+
     async def refresh(now, manual=False):
-        local = now.astimezone(ZONE)
-        day = local.date()
-        if not manual and (
-            local.weekday() >= 5 or not time(6, 30) <= local.time().replace(second=0, microsecond=0) <= time(7, 30)
-        ):
-            return
-        if lock.locked():
+        now = now.astimezone(timezone.utc).replace(second=0, microsecond=0)
+        if lock.locked() and not manual:
             return
         async with lock:
+            targets = current_targets(now, manual)
+            if not targets:
+                return
             if not manual:
-                if any(hass.states.get(entity) is None or
-                       hass.states.get(entity).state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
-                       for entity in calendars):
-                    publish("calendar_error")
-                    return
-                midnight = datetime.combine(day, time.min, ZONE)
                 try:
-                    events = await hass.services.async_call(
-                        "calendar", "get_events",
-                        {"entity_id": calendars, "start_date_time": midnight.isoformat(),
-                         "end_date_time": (midnight + timedelta(days=1)).isoformat()},
-                        blocking=True, return_response=True,
-                    )
-                    if any(events[entity]["events"] for entity in calendars):
-                        publish("school_free")
-                        return
+                    school_days = {day: await is_school_day(day) for day in {item[3] for item in targets}}
                 except Exception as error:
                     LOGGER.debug("Schulkalender konnten nicht gelesen werden: %s", error)
                     publish("calendar_error")
                     return
+                targets = [target for target in targets if school_days[target[3]]]
+                if not targets:
+                    publish("school_free")
+                    return
             publish("refreshing")
-            window_start = now.astimezone(dt_util.UTC)
-            window_end = window_start + timedelta(hours=1)
             try:
-                # EFA returns a limited set of journeys around the requested time.
-                # Earlier requests also find trips whose scheduled departure has passed.
-                payloads = await asyncio.gather(*(
-                    fetch_journeys(window_start + timedelta(minutes=offset))
-                    for offset in (-60, -30, 0, 30, 60)
-                ), return_exceptions=True)
-                for payload in payloads:
-                    if isinstance(payload, Exception):
-                        raise payload
-                departures = select_journeys(payloads, window_start, window_end, ZONE)
+                fresh = []
+                step = timedelta(minutes=30)
+                for direction in directions:
+                    selected = [item for item in targets if item[0]["direction"] == direction]
+                    if not selected:
+                        continue
+                    bounds = [value for _, planned, reference, _ in selected
+                              for value in (planned, reference)]
+                    anchors = [value + offset for value in bounds for offset in (-step, timedelta(), step)]
+                    trips = await query(anchors, direction, True, min(bounds) - 2 * step,
+                                        max(bounds) + 2 * step)
+                    groups = [monitor_group(item, planned, trips, reference)
+                              for item, planned, reference, _ in selected]
+                    extra = [
+                        timestamp(group["reference"]) for group, (_, _, previous, _) in zip(groups, selected)
+                        if abs(timestamp(group["reference"]) - previous) > timedelta(minutes=20)
+                    ]
+                    if extra:
+                        nearby = await query(extra, direction, True, min(extra) - step, max(extra) + step)
+                        keys = {(trip["scheduled_at"], tuple(trip["lines"])) for trip in trips}
+                        trips.extend(trip for trip in nearby
+                                     if (trip["scheduled_at"], tuple(trip["lines"])) not in keys)
+                        groups = [monitor_group(item, planned, trips, reference)
+                              for item, planned, reference, _ in selected]
+                    fresh.extend(groups)
             except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as error:
                 LOGGER.debug("VRN-Abruf fehlgeschlagen: %s", error)
                 publish("fetch_error")
                 return
-            publish("ready", departures=departures, date=day.isoformat(),
-                    window_start=window_start.isoformat(), window_end=window_end.isoformat(),
-                    last_success=dt_util.now().isoformat())
 
-    active_date = None
+            keys = {(group["scheduled_at"], group["selection"]["direction"],
+                     tuple(group["selection"]["lines"])) for group in fresh}
+            groups = [
+                group for group in snapshot["groups"]
+                if (group["scheduled_at"], group["selection"]["direction"],
+                    tuple(group["selection"]["lines"])) not in keys
+            ] + fresh
+            checked_at = dt_util.now().isoformat()
+            for group in fresh:
+                group["checked_at"] = checked_at
+            publish("ready", groups=groups, last_success=checked_at)
+
+    async def update_selection(call):
+        nonlocal selections
+        item = {key: call.data[key] for key in ("direction", "time", "lines")}
+        async with lock:
+            updated = [selection for selection in selections if selection != item]
+            if not call.data["remove"]:
+                updated.append(item)
+            if len(updated) > 24:
+                raise HomeAssistantError("Maximal 24 Verbindungen können beobachtet werden.")
+            updated.sort(key=lambda selection: (selection["direction"], selection["time"]))
+            await store.async_save({"selections": updated})
+            selections = updated
+            publish(snapshot["status"], selections=updated, groups=[
+                group for group in snapshot["groups"] if group["selection"] in updated
+            ])
 
     async def scheduled(now):
-        nonlocal active_date
-        today = now.astimezone(ZONE).date().isoformat()
-        if active_date is not None and active_date != today and snapshot.get("date") != today:
-            publish("idle", departures=[], date=None, last_success=None,
-                    window_start=None, window_end=None)
-        active_date = today
+        local = now.astimezone(ZONE)
+        if not lock.locked():
+            groups = [
+                group for group in snapshot["groups"]
+                if timestamp(group["scheduled_at"]).astimezone(ZONE).date() >= local.date()
+                or timestamp(group["reference"]) >= now
+            ]
+            if len(groups) != len(snapshot["groups"]):
+                publish("ready" if groups else "idle", groups=groups,
+                        last_success=snapshot.get("last_success") if groups else None)
         await refresh(now)
 
     async def manual_refresh(_call):
@@ -144,5 +250,13 @@ async def async_setup(hass, config):
     add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     publish("idle")
     hass.services.async_register(DOMAIN, "refresh", manual_refresh)
+    hass.services.async_register(DOMAIN, "timetable", load_timetable, schema=vol.Schema({
+        vol.Required("direction"): vol.In(directions),
+        vol.Required("date"): vol.Match(r"^\d{4}-\d{2}-\d{2}$"),
+        vol.Required("time"): time_schema,
+    }), supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "set_connection", update_selection, schema=vol.Schema({
+        **selection_schema, vol.Optional("remove", default=False): bool,
+    }))
     async_track_time_change(hass, scheduled, second=0)
     return True

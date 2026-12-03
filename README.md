@@ -1,6 +1,6 @@
 # VRN Schulbahn für Home Assistant
 
-Lovelace-Karte und serverseitige Integration für VRN-Verbindungen im nächsten 60-Minuten-Fenster.
+Lovelace-Karte und serverseitige Integration zur Überwachung ausgewählter VRN-Verbindungen in beiden Richtungen.
 Die Karte zeigt Sollzeit, Echtzeitprognose, Verspätung, Gleis und vom VRN
 mitgelieferte Verbindungswarnungen. Ein expliziter Ausfall wird als solcher
 markiert. Bei einem
@@ -41,17 +41,26 @@ title: S-Bahn zur Schule
 route: Startbahnhof → Zielbahnhof
 ```
 
-Der automatische Abruf läuft montags bis freitags jede Minute von 06:30 bis
-07:30 Uhr einschließlich (Europe/Berlin), auch bei geschlossenem Dashboard.
-Kalendereinträge für den jeweiligen Tag unterdrücken den automatischen Abruf.
-Außerhalb dieses Zeitfensters aktualisiert das Rundpfeil-Symbol die Karte.
-Jeder Abruf zeigt die vom VRN gelieferten Verbindungen ab Abrufzeitpunkt
-bis eine Stunde danach, einschließlich Verbindungen mit Umstieg.
-Bei Verspätung zählt die prognostizierte Abfahrtszeit. Beispiel: Plan 07:01,
-Prognose 07:15, Abruf 07:10. Die Karte zeigt 07:15 und +14 min.
-Die VRN-Abfragen gehen bis zu einer Stunde in die Vergangenheit zurück, um
-verspätete Fahrten zu finden. Ältere YAML-Felder `line`, `departure_times`
-und `tolerance_minutes` werden weiterhin akzeptiert und nicht ausgewertet.
+### Verbindungen auswählen
+
+Öffne über das Zahnrad **Fahrplan und Auswahl**. Wähle die Richtung und
+einen repräsentativen Fahrplantag. **Fahrplan laden** zeigt die Verbindungen
+für zwei Stunden ab der eingegebenen Uhrzeit. Mit dem Plus speicherst du
+eine Fahrt anhand von Richtung, Linienfolge und planmäßiger Abfahrtszeit.
+Die Auswahl gilt wiederkehrend an Schultagen und lässt sich über das
+Entfernen-Symbol jederzeit ändern. Die Rückfahrt verwendet Start und Ziel
+in umgekehrter Reihenfolge.
+
+Der automatische Abruf beginnt je Fahrt 30 Minuten vor der Soll-Abfahrt.
+Er erfolgt minütlich bis zur Abfahrt, bei bekannter Verspätung bis zur
+prognostizierten Abfahrt. Schulfreie Tage werden laut den konfigurierten
+Kalendern übersprungen. Das Rundpfeil-Symbol ruft die Auswahl für heute
+manuell ab.
+
+Die Alternativen liegen höchstens zehn Minuten vor oder nach der
+prognostizierten Abfahrt der beobachteten Fahrt. Wo eine Prognose fehlt,
+wird die Fahrplanzeit verwendet. Abfahrts- und Ankunftsverspätungen werden
+separat ausgewiesen.
 
 Datenquelle ist der [VRN Open Service](https://opendata.vrn.de/datasets/open-service-rapidjson-schnittstelle).
 Verfügbarkeit der Prognosen und Meldungen hängt von den VRN-Daten ab.

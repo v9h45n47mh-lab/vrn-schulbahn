@@ -1,5 +1,5 @@
 import {
-  UI_CSS, bindUI, emptyState, feedback, iconButton, loadingState, row, section,
+  UI_CSS, bindUI, button, emptyState, feedback, field, iconButton, loadingState, row, section, selectField,
 } from "./family-ui/1.16.1/family-ui.js";
 
 const clock = new Intl.DateTimeFormat("de-DE", {
@@ -11,9 +11,9 @@ function delayLabel(minutes) {
   return `${minutes > 0 ? "+" : ""}${minutes} min`;
 }
 
-function journeyRow(trip) {
+function journeyRow(trip, selected = false) {
   const time = trip.estimated ?? trip.planned;
-  const title = `Abfahrt ${time} · ${trip.lines.join(" → ")}`;
+  const title = `${selected ? "Beobachtet · " : ""}Abfahrt ${time} · ${trip.lines.join(" → ")}`;
   const description = [];
   if (time !== trip.scheduled) description.push(`Abfahrt geplant ${trip.scheduled}`);
   if (trip.arrival && !trip.cancelled) {
@@ -40,10 +40,30 @@ function journeyRow(trip) {
     warnings.map((warning) => feedback(warning, { kind: "warning" })).join("");
 }
 
+const directions = [
+  { value: "outbound", label: "Hinfahrt" },
+  { value: "return", label: "Rückfahrt" },
+];
+const sameConnection = (a, b) => a.direction === b.direction && a.time === b.time
+  && a.lines.length === b.lines.length && a.lines.every((line, index) => line === b.lines[index]);
+const localDate = () => new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
+
 class VrnSchulbahnCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    this.search = { direction: "outbound", date: localDate(), time: "06:00" };
+    this.timetable = null;
+    this.shadowRoot.addEventListener("change", ({ target }) => {
+      const key = target.id?.replace("vrn-search-", "");
+      if (target.id?.startsWith("vrn-search-") && Object.hasOwn(this.search, key)) {
+        this.search[key] = target.value;
+        this.timetable = null;
+        this.render();
+      }
+    });
   }
 
   setConfig({ entity = "sensor.vrn_schulbahn", title = "S-Bahn zur Schule", route = "" } = {}) {
@@ -58,8 +78,15 @@ class VrnSchulbahnCard extends HTMLElement {
   }
 
   connectedCallback() {
-    this.unbind = bindUI(this.shadowRoot, ({ action }) => {
+    this.unbind = bindUI(this.shadowRoot, ({ action, data }) => {
       if (action === "refresh") this.refresh();
+      if (action === "choose") {
+        this.choosing = !this.choosing;
+        this.render();
+      }
+      if (action === "timetable") this.loadTimetable();
+      if (action === "add-trip") this.setConnection(this.timetable?.[Number(data.index)], false);
+      if (action === "remove-trip") this.setConnection(this.selections[Number(data.index)], true);
     });
     this.render();
   }
@@ -87,6 +114,76 @@ class VrnSchulbahnCard extends HTMLElement {
     }
   }
 
+  get selections() {
+    return this.ha?.states[this.config.entity]?.attributes.selections ?? [];
+  }
+
+  async loadTimetable() {
+    if (this.editing || !this.search.date || !this.search.time) return;
+    this.editing = true;
+    this.selectionError = "";
+    this.timetable = null;
+    this.render();
+    try {
+      const result = await this.ha.callWS({
+        type: "call_service", domain: "vrn_schulbahn", service: "timetable",
+        service_data: this.search, return_response: true,
+      });
+      this.timetable = result.response.trips.map((trip) => ({
+        ...trip, direction: this.search.direction,
+      }));
+    } catch {
+      this.selectionError = "Der Fahrplan konnte nicht geladen werden.";
+    } finally {
+      this.editing = false;
+      this.render();
+    }
+  }
+
+  async setConnection(trip, remove) {
+    if (this.editing || !trip) return;
+    this.editing = true;
+    this.selectionError = "";
+    this.render();
+    try {
+      const { direction, time, lines } = trip;
+      await this.ha.callService("vrn_schulbahn", "set_connection", { direction, time, lines, remove });
+    } catch {
+      this.selectionError = "Die Auswahl konnte nicht gespeichert werden.";
+    } finally {
+      this.editing = false;
+      this.render();
+    }
+  }
+
+  chooser() {
+    const disabled = !this.ha || this.editing;
+    let content = selectField({
+      id: "vrn-search-direction", label: "Richtung", value: this.search.direction,
+      options: directions, disabled,
+    });
+    content += field({ id: "vrn-search-date", label: "Fahrplantag", type: "date",
+      value: this.search.date, disabled });
+    content += field({ id: "vrn-search-time", label: "Ab Uhrzeit", type: "time",
+      value: this.search.time, disabled });
+    content += button({ label: "Fahrplan laden", action: "timetable",
+      disabled: disabled || !this.search.date || !this.search.time });
+    if (this.selectionError) content += feedback(this.selectionError, { kind: "error" });
+    if (this.timetable?.length === 0) content += emptyState("Keine Verbindungen gefunden.");
+    for (const [index, trip] of (this.timetable ?? []).entries()) {
+      const saved = this.selections.some((selection) => sameConnection(selection, trip));
+      content += row({
+        title: `${trip.time} · ${trip.lines.join(" → ")}`,
+        description: [trip.arrival && `Ankunft ${trip.arrival}`, saved && "Beobachtet"].filter(Boolean).join(" · "),
+        trailing: saved ? "" : iconButton({
+          icon: "add", label: "Verbindung beobachten", action: "add-trip",
+          disabled, data: { index },
+        }),
+      });
+    }
+    return section({ id: "vrn-chooser", title: "Fahrplan und Auswahl", content });
+  }
+
   render() {
     if (!this.config) return;
     const entity = this.ha?.states[this.config.entity];
@@ -105,26 +202,55 @@ class VrnSchulbahnCard extends HTMLElement {
       icon: "refresh", label: "Aktualisieren", action: "refresh", disabled: !this.ha || busy,
     });
     const note = this.actionError || labels[status] || (!entity ? "VRN-Sensor fehlt." : "");
+    const choose = iconButton({ icon: "settings", label: "Verbindungen auswählen", action: "choose" });
     let content = this.config.route ? row({ title: this.config.route }) : "";
-    if (note) {
+    if (note && (this.selections.length || status !== "idle")) {
       const error = this.actionError || ["fetch_error", "calendar_error", "unavailable"].includes(status);
       content += feedback(note, { kind: error ? "error" : "info" });
     }
     if (busy) content += loadingState("VRN-Daten werden abgerufen …");
-    if (data.window_start && ["ready", "refreshing", "fetch_error"].includes(status)) {
-      const label = status === "fetch_error" ? "Letzter verfügbarer Stand" : "Abfahrtsfenster";
-      content += row({
-        title: `${formatTime(data.window_start)}–${formatTime(data.window_end)} Uhr`,
-        description: `${label} · Abruf ${formatTime(data.last_success)} Uhr · Quelle VRN`,
+    if (this.choosing) content += this.chooser();
+    if (!this.selections.length) content += emptyState("Wähle die Verbindungen aus, die du beobachten möchtest.");
+    for (const direction of directions) {
+      let connections = "";
+      for (const [index, selection] of this.selections.entries()) {
+        if (selection.direction !== direction.value) continue;
+        const group = (data.groups ?? []).filter((item) => sameConnection(selection, item.selection)).at(-1);
+        const remove = this.choosing ? iconButton({
+          icon: "close", label: "Verbindung nicht mehr beobachten", action: "remove-trip",
+          disabled: this.editing, data: { index },
+        }) : "";
+        if (remove || !group?.selected) connections += row({
+          title: `${selection.time} · ${selection.lines.join(" → ")}`,
+          description: !group ? "Beobachtet" : !group.selected ? "Fahrt aktuell nicht im VRN-Ergebnis" : "",
+          trailing: remove,
+        });
+        if (group?.selected) connections += journeyRow(group.selected, true);
+        if (group?.checked_at) connections += row({
+          title: `VRN-Abruf ${formatTime(group.checked_at)} Uhr`,
+        });
+        if (group?.alternatives.length) connections += section({
+          id: `vrn-alternatives-${index}`, title: "Alternativen ±10 min",
+          content: group.alternatives.map((trip) => journeyRow(trip)).join(""),
+        });
+      }
+      if (connections) content += section({
+        id: `vrn-${direction.value}`, title: direction.label, content: connections,
       });
-      if (data.departures.length) content += data.departures.map(journeyRow).join("");
-      else content += emptyState("Keine Verbindungen in diesem Zeitfenster gefunden.");
     }
-    const expanded = this.shadowRoot.querySelector(".settings-fold")
-      ?.getAttribute("aria-expanded") !== "false";
+    const folds = new Map(Array.from(this.shadowRoot.querySelectorAll(".settings-fold"),
+      (fold) => [fold.getAttribute("aria-controls"), fold.getAttribute("aria-expanded")]));
+    const expanded = folds.get("vrn-departures-content") !== "false";
     this.shadowRoot.innerHTML = `<style>${UI_CSS}</style><ha-card>${section({
-      id: "vrn-departures", title: this.config.title, trailing: action, content, expanded,
+      id: "vrn-departures", title: this.config.title, trailing: choose + action, content, expanded,
     })}</ha-card>`;
+    for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
+      const id = fold.getAttribute("aria-controls");
+      if (folds.get(id) === "false") {
+        fold.setAttribute("aria-expanded", "false");
+        this.shadowRoot.getElementById(id).hidden = true;
+      }
+    }
   }
 }
 

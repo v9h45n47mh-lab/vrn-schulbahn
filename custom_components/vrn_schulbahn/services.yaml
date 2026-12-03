@@ -1,3 +1,44 @@
 refresh:
   name: VRN-Daten aktualisieren
   description: Ruft die konfigurierten Verbindungen für heute ab.
+timetable:
+  name: VRN-Fahrplan laden
+  description: Liefert Verbindungen für die gewählte Richtung und Uhrzeit.
+  fields:
+    direction:
+      required: true
+      selector:
+        select:
+          options:
+            - outbound
+            - return
+    date:
+      required: true
+      selector:
+        date:
+    time:
+      required: true
+      selector:
+        text:
+set_connection:
+  name: Beobachtete Verbindung ändern
+  description: Fügt der Auswahl eine Verbindung hinzu oder entfernt sie.
+  fields:
+    direction:
+      required: true
+      selector:
+        select:
+          options:
+            - outbound
+            - return
+    time:
+      required: true
+      selector:
+        text:
+    lines:
+      required: true
+      selector:
+        object:
+    remove:
+      selector:
+        boolean:

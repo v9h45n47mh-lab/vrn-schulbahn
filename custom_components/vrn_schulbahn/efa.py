@@ -98,6 +98,7 @@ def select_journeys(payloads, start, end, zone):
             row = {
                 "lines": [leg["transportation"]["number"] for leg in transit],
                 "scheduled": scheduled.astimezone(zone).strftime("%H:%M"),
+                "scheduled_at": scheduled.isoformat(),
                 "planned": (planned or scheduled).astimezone(zone).strftime("%H:%M"),
                 "estimated": prediction.astimezone(zone).strftime("%H:%M") if prediction else None,
                 "delay": round((prediction - scheduled).total_seconds() / 60) if prediction else None,
