@@ -58,9 +58,15 @@ Kalendern übersprungen. Das Rundpfeil-Symbol ruft die Auswahl für heute
 manuell ab.
 
 Die Alternativen liegen höchstens zehn Minuten vor oder nach der
-prognostizierten Abfahrt der beobachteten Fahrt. Wo eine Prognose fehlt,
-wird die Fahrplanzeit verwendet. Abfahrts- und Ankunftsverspätungen werden
+prognostizierten Abfahrt der beobachteten Fahrt. Fehlt die VRN-Abfahrtsprognose, schätzt die Integration die Abfahrt aus
+den fünf vorherigen Kalendertagen. Pro Richtung, Linienfolge und Sollzeit
+zählt der letzte abfahrtsnahe VRN-Echtzeitwert jedes beobachteten Tages
+einmal. Fehlende Tage und Ausfälle zählen nicht. Der Status „Ø +3 min“
+kennzeichnet den Mittelwert. Ohne Vergleichswerte gilt der Fahrplan.
+Die lokale Historie wächst ab Installation dieser Version. Abfahrts- und Ankunftsverspätungen werden
 separat ausgewiesen.
 
 Datenquelle ist der [VRN Open Service](https://opendata.vrn.de/datasets/open-service-rapidjson-schnittstelle).
 Verfügbarkeit der Prognosen und Meldungen hängt von den VRN-Daten ab.
+
+Über das Balkendiagramm links neben den Einstellungen öffnet sich die Verbindungsstatistik. Für jede ausgewählte Fahrt sammelt Home Assistant pro Verkehrstag den letzten gemeldeten VRN-Wert. Die Tageshistorie zeigt Abfahrts- und, sofern verfügbar, Ankunftsabweichung sowie Ausfälle. Der Durchschnitt und der Anteil ohne Verspätung beziehen sich auf Abfahrten mit Echtzeitwert. Die Aufzeichnung beginnt mit der Installation des Updates.

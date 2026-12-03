@@ -42,3 +42,6 @@ set_connection:
     remove:
       selector:
         boolean:
+statistics:
+  name: Verbindungsstatistik
+  description: Liefert die gespeicherten Tagesbeobachtungen je ausgewählter Verbindung.

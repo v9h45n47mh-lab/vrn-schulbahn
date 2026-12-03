@@ -1,6 +1,6 @@
 import {
   UI_CSS, bindUI, button, emptyState, escapeHtml, feedback, field, iconButton, loadingState, row, section, selectField,
-} from "./family-ui/1.16.1/family-ui.js";
+} from "./family-ui/1.18.1/family-ui.js";
 
 const clock = new Intl.DateTimeFormat("de-DE", {
   timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit",
@@ -12,7 +12,7 @@ function delayLabel(minutes) {
 }
 
 function journeyRow(trip, checkedAt) {
-  const time = trip.estimated ?? trip.planned;
+  const time = trip.estimated ?? trip.history_time ?? trip.planned;
   const planned = time !== trip.scheduled ? ` (geplant ${escapeHtml(trip.scheduled)})` : "";
   const line = escapeHtml(trip.lines.join(" → "));
   const departurePlatform = trip.platform && !trip.cancelled
@@ -34,10 +34,15 @@ function journeyRow(trip, checkedAt) {
 
   if (checkedAt) description.push(`VRN-Abruf ${formatTime(checkedAt)} Uhr`);
 
-  let status = feedback("Abfahrt: keine Prognose");
+  let status = feedback("Fahrplan");
   if (trip.cancelled) status = feedback("Fällt aus", { kind: "error" });
   else if (trip.delay === 0) status = feedback("Abfahrt pünktlich", { kind: "success" });
   else if (trip.delay != null) status = feedback(`Abfahrt ${delayLabel(trip.delay)}`, { kind: "warning" });
+
+  else if (trip.history_delay != null) {
+    status = feedback(`Ø ${delayLabel(trip.history_delay)}`, { kind: "info" });
+    status = `<span class="vrn-history" title="Geschätzte Abfahrt aus ${Number(trip.history_days)} von 5 Vortagen">${status}</span>`;
+  }
 
   const warnings = [...trip.messages];
   if (!trip.cancelled && trip.platform && trip.planned_platform && trip.platform !== trip.planned_platform) {
@@ -64,6 +69,8 @@ function returnHeading(title, route) {
 
 const cardCss = `
   .vrn-journey > .toolbar { flex: 0 0 min(10rem, 42%); }
+  .vrn-history { display: block; width: 100%; }
+  .vrn-journey > .toolbar .fui-feedback { white-space: nowrap; padding-inline: 4px; }
   .vrn-journey .fui-feedback { box-sizing: border-box; width: 100%; text-align: center; }
 `;
 const localDate = () => new Intl.DateTimeFormat("sv-SE", {
@@ -94,15 +101,26 @@ class VrnSchulbahnCard extends HTMLElement {
   set hass(hass) {
     const previous = this.ha?.states[this.config?.entity];
     this.ha = hass;
-    if (previous !== hass.states[this.config?.entity]) this.render();
+    const current = hass.states[this.config?.entity];
+    if (previous !== current) {
+      this.render();
+      if (this.showStats && current?.state === "ready") this.loadStats();
+    }
   }
 
   connectedCallback() {
     this.unbind = bindUI(this.shadowRoot, ({ action, data }) => {
       if (action === "refresh") this.refresh();
       if (action === "choose") {
+        this.showStats = false;
         this.choosing = !this.choosing;
         this.render();
+      }
+      if (action === "statistics") {
+        this.showStats = !this.showStats;
+        this.choosing = false;
+        this.render();
+        if (this.showStats) this.loadStats();
       }
       if (action === "timetable") this.loadTimetable();
       if (action === "add-trip") this.setConnection(this.timetable?.[Number(data.index)], false);
@@ -204,6 +222,48 @@ class VrnSchulbahnCard extends HTMLElement {
     return section({ id: "vrn-chooser", title: "Fahrplan und Auswahl", content });
   }
 
+  async loadStats() {
+    const request = this.statsRequest = (this.statsRequest ?? 0) + 1;
+    try {
+      const result = await this.ha.callWS({ type: "call_service", domain: "vrn_schulbahn",
+        service: "statistics", service_data: {}, return_response: true });
+      if (request !== this.statsRequest) return;
+      this.stats = result.response.connections;
+      this.statsError = false;
+    } catch {
+      if (request !== this.statsRequest) return;
+      this.statsError = true;
+    }
+    this.render();
+  }
+
+  statisticsView() {
+    if (this.statsError) return feedback("Statistik konnte nicht geladen werden.", { kind: "error" });
+    if (!this.stats) return loadingState("Statistik wird geladen …");
+    if (!this.stats.length) return emptyState("Noch keine Verbindungen ausgewählt.");
+    return this.stats.map(({ selection, days }, index) => {
+      const dates = Object.keys(days).sort().reverse();
+      const measured = Object.values(days).filter(item => Number.isFinite(item.delay));
+      const cancelled = dates.filter(day => days[day].cancelled).length;
+      const punctual = measured.filter(item => item.delay <= 0).length;
+      const mean = measured.length ? delayLabel(Math.round(measured.reduce((sum, item) =>
+        sum + item.delay, 0) / measured.length)) : "–";
+      const title = [selection.time, selection.lines.join(" → "),
+        directions.find(item => item.value === selection.direction)?.label].join(" · ");
+      const summary = row({ title: "Ø Abweichung bei Abfahrt " + mean,
+        description: punctual + " von " + measured.length + " ohne Verspätung · " + cancelled + " Ausfälle" });
+      const entries = dates.map(day => {
+        const item = days[day];
+        const description = item.cancelled ? "Fällt aus" : item.delay == null ? "Ohne Echtzeitwert" :
+          "Abfahrt " + delayLabel(item.delay) + (item.arrival_delay == null ? "" : " · Ankunft " + delayLabel(item.arrival_delay));
+        return row({ title: day.split("-").reverse().join("."), description });
+      }).join("");
+      return section({ id: "vrn-stats-" + index, title, content: dates.length ? summary +
+        section({ id: "vrn-days-" + index, title: "Tageshistorie", expanded: false, content: entries }) :
+        emptyState("Noch keine Tagesbeobachtungen.") });
+    }).join("");
+  }
+
   render() {
     if (!this.config) return;
     const entity = this.ha?.states[this.config.entity];
@@ -259,17 +319,23 @@ class VrnSchulbahnCard extends HTMLElement {
         id: "vrn-return", title: returnHeading(title, route), content: connections,
       });
     }
+    const statsButton = iconButton({ icon: "journey-statistics", label: this.showStats ?
+      "Zurück zu den Abfahrten" : "Verbindungsstatistik", action: "statistics", disabled: !this.ha });
+    if (this.showStats) {
+      content = this.statisticsView();
+      returnSection = "";
+    }
     const folds = new Map(Array.from(this.shadowRoot.querySelectorAll(".settings-fold"),
       (fold) => [fold.getAttribute("aria-controls"), fold.getAttribute("aria-expanded")]));
     const expanded = folds.get("vrn-departures-content") !== "false";
     this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card>${section({
-      id: "vrn-departures", title, trailing: choose + action, content, expanded,
+      id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : title, trailing: statsButton + choose + action, content, expanded,
     })}${returnSection}</ha-card>`;
     for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
       const id = fold.getAttribute("aria-controls");
-      if (folds.get(id) === "false") {
-        fold.setAttribute("aria-expanded", "false");
-        this.shadowRoot.getElementById(id).hidden = true;
+      if (folds.has(id)) {
+        fold.setAttribute("aria-expanded", folds.get(id));
+        this.shadowRoot.getElementById(id).hidden = folds.get(id) === "false";
       }
     }
   }

@@ -1,5 +1,6 @@
 """VRN Schulbahn Home Assistant integration."""
 import asyncio
+from copy import deepcopy
 from datetime import date, datetime, time, timedelta, timezone
 import logging
 from pathlib import Path
@@ -20,10 +21,11 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .efa import select_journeys, timestamp
+from .punctuality import apply_history, archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"
@@ -53,6 +55,18 @@ async def async_setup(hass, config):
     lock = asyncio.Lock()
     store = Store(hass, 1, f"{DOMAIN}.selections")
     selections = (await store.async_load() or {}).get("selections", [])
+    history_store = Store(hass, 1, f"{DOMAIN}.punctuality")
+    history = await history_store.async_load() or {}
+    archive_store = Store(hass, 1, f"{DOMAIN}.journey_history")
+    archive = await archive_store.async_load() or {}
+    route_id = (settings["origin"], settings["destination"])
+
+    async def statistics(_call):
+        return {"connections": [
+            {"selection": selection, "days": archive.get(connection_key(route_id, selection), {})}
+            for selection in selections
+        ]}
+
     snapshot = {"selections": selections, "groups": []}
     directions = ("outbound", "return")
     time_schema = vol.Match(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -146,6 +160,7 @@ async def async_setup(hass, config):
         return not any(events[entity]["events"] for entity in calendars)
 
     async def refresh(now, manual=False):
+        nonlocal history
         now = now.astimezone(timezone.utc).replace(second=0, microsecond=0)
         if lock.locked() and not manual:
             return
@@ -167,6 +182,7 @@ async def async_setup(hass, config):
             publish("refreshing")
             try:
                 fresh = []
+                observations = deepcopy(history)
                 step = timedelta(minutes=30)
                 for direction in directions:
                     selected = [item for item in targets if item[0]["direction"] == direction]
@@ -177,6 +193,8 @@ async def async_setup(hass, config):
                     anchors = [value + offset for value in bounds for offset in (-step, timedelta(), step)]
                     trips = await query(anchors, direction, True, min(bounds) - 2 * step,
                                         max(bounds) + 2 * step)
+                    route = (settings["origin"], settings["destination"], direction)
+                    apply_history(trips, observations, route, now, ZONE)
                     groups = [monitor_group(item, planned, trips, reference)
                               for item, planned, reference, _ in selected]
                     extra = [
@@ -185,9 +203,11 @@ async def async_setup(hass, config):
                     ]
                     if extra:
                         nearby = await query(extra, direction, True, min(extra) - step, max(extra) + step)
+                        apply_history(nearby, observations, route, now, ZONE)
                         keys = {(trip["scheduled_at"], tuple(trip["lines"])) for trip in trips}
                         trips.extend(trip for trip in nearby
                                      if (trip["scheduled_at"], tuple(trip["lines"])) not in keys)
+                        trips.sort(key=lambda trip: trip["departure"])
                         groups = [monitor_group(item, planned, trips, reference)
                               for item, planned, reference, _ in selected]
                     fresh.extend(groups)
@@ -203,6 +223,11 @@ async def async_setup(hass, config):
                 if (group["scheduled_at"], group["selection"]["direction"],
                     tuple(group["selection"]["lines"])) not in keys
             ] + fresh
+            if observations != history:
+                await history_store.async_save(observations)
+                history = observations
+            if archive_groups(archive, route_id, fresh, now, ZONE):
+                archive_store.async_delay_save(lambda: archive, 1)
             checked_at = dt_util.now().isoformat()
             for group in fresh:
                 group["checked_at"] = checked_at
@@ -249,6 +274,8 @@ async def async_setup(hass, config):
     ])
     add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     publish("idle")
+    hass.services.async_register(DOMAIN, "statistics", statistics,
+                                 supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "refresh", manual_refresh)
     hass.services.async_register(DOMAIN, "timetable", load_timetable, schema=vol.Schema({
         vol.Required("direction"): vol.In(directions),
