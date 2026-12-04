@@ -426,26 +426,30 @@ class VrnEinkCard extends HTMLElement {
     for (const t of this.data?.trips ?? []) {
       const dep = Date.parse(t.departure);
       if (dep < now || dep > now + 7200000) continue;
-      const displayTime = (value, planned, hasRealtime, delay) => {
-        if (t.cancelled) return escapeHtml(planned ?? "–") + " · fällt aus";
-        const text = escapeHtml(value ?? "–");
-        return (hasRealtime ? "<b>" + text + "</b>" : text)
-          + (delay > 0 && planned ? " (geplant: " + escapeHtml(planned) + ")" : "");
+      const line = (stop, platform, train, value, planned, realtime, delay, checked = "") => {
+        const time = escapeHtml((t.cancelled ? planned : value) ?? "–");
+        const note = t.cancelled ? "fällt aus" : delay > 0 && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
+        return `<tr><td><b>${escapeHtml(stop ?? "–")}</b></td><td>Gl. ${escapeHtml(platform ?? "–")}</td>
+          <td>${escapeHtml(train)}</td><td>${realtime && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
+          <td>${note}</td><td>${checked}</td></tr>`;
       };
-      const from = "<b>" + escapeHtml(t.origin_name ?? "–") + "</b>";
-      const line = (stop, platform, train, when) =>
-        [stop, "Gl. " + escapeHtml(platform ?? "–"), escapeHtml(train), when].join(" · ");
-      const departure = line(from, t.platform ?? t.planned_platform, t.lines[0],
-        displayTime(formatTime(dep), t.scheduled, t.delay != null, t.delay));
-      const arrival = line(escapeHtml(t.destination_name ?? "–"), t.arrival_platform, t.lines.at(-1),
-        displayTime(t.arrival, t.arrival_scheduled, t.arrival_delay != null, t.arrival_delay));
-      rows.push('<div class="setting-row"><div class="row-text"><div>' + departure + '</div><div>'
-        + arrival + ' · Abruf ' + fetchClock.format(new Date(this.data.checked_at)) + '</div></div></div>');
+      const departure = line(t.origin_name, t.platform ?? t.planned_platform, t.lines[0],
+        formatTime(dep), t.scheduled, t.delay != null, t.delay);
+      const arrival = line(t.destination_name, t.arrival_platform, t.lines.at(-1),
+        t.arrival, t.arrival_scheduled, t.arrival_delay != null, t.arrival_delay,
+        "Abruf " + fetchClock.format(new Date(this.data.checked_at)));
+      rows.push("<tbody>" + departure + arrival + "</tbody>");
     }
     const status = this.failed ? feedback("VRN-Abruf fehlgeschlagen", { kind: "error" })
       : !this.data ? loadingState("Verbindungen werden geladen …")
       : !rows.length ? emptyState("Keine beobachtete Abfahrt in den nächsten zwei Stunden.") : "";
-    this.shadowRoot.innerHTML = `<style>${UI_CSS}</style><ha-card>${rows.join("")}${status}</ha-card>`;
+    const table = rows.length ? '<table aria-label="Beobachtete Verbindungen">' + rows.join("") + '</table>' : "";
+    this.shadowRoot.innerHTML = `<style>${UI_CSS}
+      table{border-collapse:collapse;width:100%;font:inherit}
+      td{vertical-align:top;padding:0 .25em;text-align:start}
+      td:first-child{overflow-wrap:anywhere}
+      tbody+tbody{border-top:1px solid var(--divider-color)}
+    </style><ha-card>${table}${status}</ha-card>`;
   }
 }
 if (!customElements.get("vrn-schulbahn-eink-card")) {
