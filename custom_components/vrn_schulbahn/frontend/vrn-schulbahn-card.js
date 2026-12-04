@@ -430,18 +430,21 @@ class VrnEinkCard extends HTMLElement {
     for (const t of this.data?.trips ?? []) {
       const dep = Date.parse(t.departure);
       if (now >= Date.parse(t.visible_until ?? t.departure) || dep > now + 7200000) continue;
-      const line = (stop, platform, train, value, planned, realtime, delay) => {
+      const lineCell = `<td class="train" rowspan="2">${escapeHtml(t.lines.join(" → "))}</td>`;
+      const line = (stop, platform, value, planned, delay, leading = "") => {
         const time = escapeHtml((t.cancelled ? planned : value) ?? "–");
-        const note = t.missing ? "Ohne VRN-Treffer" : t.cancelled ? "fällt aus" : delay > 0 && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
-        return `<tr><td>${escapeHtml(train)}</td><td><b>${escapeHtml(stop ?? "–")}</b></td>
-          <td>Gl. ${escapeHtml(platform ?? "–")}</td><td>${realtime && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
-          <td>${note}</td></tr>`;
+        const late = !t.missing && !t.cancelled && delay > 0;
+        const note = t.missing ? "Ohne VRN-Treffer" : t.cancelled ? "fällt aus"
+          : late && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
+        return `<tr>${leading}<td class="station"><b>${escapeHtml(stop ?? "–")}</b></td>
+          <td>Gl. ${escapeHtml(platform ?? "–")}</td><td>${delay != null && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
+          <td>${note}</td><td class="delay">${late ? "<b>+ " + escapeHtml(String(delay)) + " Min</b>" : ""}</td></tr>`;
       };
-      const departure = line(t.origin_name, t.platform ?? t.planned_platform, t.lines[0],
-        formatTime(dep), t.scheduled, t.delay != null, t.delay);
-      const arrival = line(t.destination_name, t.arrival_platform, t.lines.at(-1),
-        t.arrival, t.arrival_scheduled, t.arrival_delay != null, t.arrival_delay);
-      rows.push("<tbody>" + departure + arrival + "</tbody>");
+      const departure = line(t.origin_name, t.platform ?? t.planned_platform, formatTime(dep), t.scheduled, t.delay, lineCell);
+      const arrival = line(t.destination_name, t.arrival_platform, t.arrival, t.arrival_scheduled, t.arrival_delay);
+      const messages = !t.cancelled && !t.missing && (t.delay > 0 || t.arrival_delay > 0) ? t.messages ?? [] : [];
+      const reason = messages.length ? '<tr><td></td><td colspan="5">' + escapeHtml(messages.join(" · ")) + '</td></tr>' : "";
+      rows.push("<tbody>" + departure + arrival + reason + "</tbody>");
     }
     const status = this.failed ? feedback("VRN-Abruf fehlgeschlagen", { kind: "error" })
       : !this.data ? loadingState("Verbindungen werden geladen …")
@@ -450,7 +453,9 @@ class VrnEinkCard extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${UI_CSS}
       table{border-collapse:collapse;width:100%;font:inherit}
       td{vertical-align:top;padding:0 .25em;text-align:start}
-      td:nth-child(2){overflow-wrap:anywhere}
+      .station{overflow-wrap:anywhere}
+      .train{vertical-align:middle;text-align:center}
+      .delay{white-space:nowrap}
       tbody+tbody tr:first-child td{padding-top:.4em}
       tbody:not(:last-child) tr:last-child td{padding-bottom:.4em}
       tbody+tbody{border-top:1px solid var(--divider-color)}
