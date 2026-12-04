@@ -24,8 +24,8 @@ from .punctuality import archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.3.3"
-NEXT_DAY_DELAY = timedelta(minutes=5)
+VERSION = "1.3.4"
+NEXT_DAY_DELAY = timedelta(minutes=15)
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"
@@ -131,10 +131,13 @@ async def async_setup(hass, config):
                 continue
             trip = group["selected"] or {}
             departure = trip.get("departure") or group["scheduled_at"]
-            if not start <= timestamp(departure) <= end:
+            arrival = timestamp(group.get("arrival_at") or trip.get("arrival_at"))
+            visible_until = (arrival + NEXT_DAY_DELAY if arrival and not trip.get("cancelled")
+                             else timestamp(departure))
+            if timestamp(departure) > end or start >= visible_until:
                 continue
             origin, destination = route_id if item["direction"] == "outbound" else route_id[::-1]
-            trips.append({**trip, "departure": departure, "scheduled": item["time"],
+            trips.append({**trip, "visible_until": visible_until.isoformat(), "departure": departure, "scheduled": item["time"],
                           "lines": item["lines"], "missing": not trip,
                           "origin_name": station_names.get(origin) or trip.get("origin_name"),
                           "destination_name": station_names.get(destination) or trip.get("destination_name")})
@@ -196,7 +199,7 @@ async def async_setup(hass, config):
             overnight_due = (service_day == day and not group and prior and prior.get("arrival_at")
                              and timestamp(prior["arrival_at"]).astimezone(ZONE).date() == day
                              and now >= timestamp(prior["arrival_at"]) + NEXT_DAY_DELAY)
-            bootstrap = service_day == day and day.weekday() < 5 and group is None and now >= planned + NEXT_DAY_DELAY
+            bootstrap = service_day == day and day.weekday() < 5 and group is None and now >= planned + timedelta(minutes=5)
             if manual or active or due_check or preview_due or overnight_due or bootstrap:
                 targets.append((selection, planned, reference, service_day, bool(preview_due or due_check or overnight_due)))
         return targets

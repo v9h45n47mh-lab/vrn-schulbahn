@@ -429,12 +429,12 @@ class VrnEinkCard extends HTMLElement {
     const rows = [];
     for (const t of this.data?.trips ?? []) {
       const dep = Date.parse(t.departure);
-      if (dep < now || dep > now + 7200000) continue;
+      if (now >= Date.parse(t.visible_until ?? t.departure) || dep > now + 7200000) continue;
       const line = (stop, platform, train, value, planned, realtime, delay) => {
         const time = escapeHtml((t.cancelled ? planned : value) ?? "–");
         const note = t.missing ? "Ohne VRN-Treffer" : t.cancelled ? "fällt aus" : delay > 0 && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
-        return `<tr><td><b>${escapeHtml(stop ?? "–")}</b></td><td>Gl. ${escapeHtml(platform ?? "–")}</td>
-          <td>${escapeHtml(train)}</td><td>${realtime && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
+        return `<tr><td>${escapeHtml(train)}</td><td><b>${escapeHtml(stop ?? "–")}</b></td>
+          <td>Gl. ${escapeHtml(platform ?? "–")}</td><td>${realtime && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
           <td>${note}</td></tr>`;
       };
       const departure = line(t.origin_name, t.platform ?? t.planned_platform, t.lines[0],
@@ -450,7 +450,9 @@ class VrnEinkCard extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${UI_CSS}
       table{border-collapse:collapse;width:100%;font:inherit}
       td{vertical-align:top;padding:0 .25em;text-align:start}
-      td:first-child{overflow-wrap:anywhere}
+      td:nth-child(2){overflow-wrap:anywhere}
+      tbody+tbody tr:first-child td{padding-top:.4em}
+      tbody:not(:last-child) tr:last-child td{padding-bottom:.4em}
       tbody+tbody{border-top:1px solid var(--divider-color)}
     </style><ha-card>${table}${status}${fetchFooter(this.data?.checked_at)}</ha-card>`;
   }
