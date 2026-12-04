@@ -430,13 +430,13 @@ class VrnEinkCard extends HTMLElement {
     for (const t of this.data?.trips ?? []) {
       const dep = Date.parse(t.departure);
       if (now >= Date.parse(t.visible_until ?? t.departure) || dep > now + 7200000) continue;
-      const lineCell = `<td class="train" rowspan="2">${escapeHtml(t.lines.join(" → "))}</td>`;
+      const lineCell = `<td class="train" rowspan="2"><b>${escapeHtml(t.lines.join(" → "))}</b></td>`;
       const line = (stop, platform, value, planned, delay, leading = "") => {
         const time = escapeHtml((t.cancelled ? planned : value) ?? "–");
         const late = !t.missing && !t.cancelled && delay > 0;
         const note = t.missing ? "Ohne VRN-Treffer" : t.cancelled ? "fällt aus"
           : late && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
-        return `<tr>${leading}<td class="station"><b>${escapeHtml(stop ?? "–")}</b></td>
+        return `<tr>${leading}<td class="station">${escapeHtml(stop ?? "–")}</td>
           <td>Gl. ${escapeHtml(platform ?? "–")}</td><td>${delay != null && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
           <td>${note}</td><td class="delay">${late ? "<b>+ " + escapeHtml(String(delay)) + " Min</b>" : ""}</td></tr>`;
       };
