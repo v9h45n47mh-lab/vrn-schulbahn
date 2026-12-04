@@ -67,3 +67,13 @@ Datenquelle ist der [VRN Open Service](https://opendata.vrn.de/datasets/open-ser
 Verfügbarkeit der Prognosen und Meldungen hängt von den VRN-Daten ab.
 
 Über das Balkendiagramm links neben den Einstellungen öffnet sich die Verbindungsstatistik. Für jede ausgewählte Fahrt sammelt Home Assistant pro Verkehrstag den letzten gemeldeten VRN-Wert. Die Tageshistorie zeigt Abfahrts- und, sofern verfügbar, Ankunftsabweichung sowie Ausfälle. Der Anteil ohne Verspätung bezieht sich auf Abfahrten mit Echtzeitwert. Die Aufzeichnung beginnt mit der Installation des Updates.
+
+### E-Ink-Karte
+
+Die zweite Dashboard-Karte ruft bei geöffneter Ansicht jede Minute beide Fahrtrichtungen ab.
+Sie zeigt pro Verbindung Abfahrt und Ankunft mit Gleis, Linie und Uhrzeit.
+Bei fehlender Echtzeitprognose erscheint die Fahrplanzeit.
+
+```yaml
+type: custom:vrn-schulbahn-eink-card
+```

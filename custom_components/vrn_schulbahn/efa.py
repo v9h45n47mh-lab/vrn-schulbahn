@@ -99,6 +99,9 @@ def select_journeys(payloads, start, end, zone):
             properties = origin.get("properties", {})
             row = {
                 "lines": [leg["transportation"]["number"] for leg in transit],
+                "origin_name": origin.get("disassembledName") or origin.get("name"),
+                "destination_name": destination.get("disassembledName") or destination.get("name"),
+                "arrival_scheduled": arrival_scheduled.astimezone(zone).strftime("%H:%M") if arrival_scheduled else None,
                 "scheduled": scheduled.astimezone(zone).strftime("%H:%M"),
                 "scheduled_at": scheduled.isoformat(),
                 "planned": (planned or scheduled).astimezone(zone).strftime("%H:%M"),
