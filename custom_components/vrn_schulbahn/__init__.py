@@ -24,7 +24,7 @@ from .punctuality import archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 NEXT_DAY_DELAY = timedelta(minutes=5)
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
@@ -120,22 +120,26 @@ async def async_setup(hass, config):
     async def upcoming(_call):
         start = dt_util.utcnow()
         end = start + timedelta(hours=2)
-        anchors = [start + timedelta(minutes=m) for m in (-30, 0, 30, 60, 90)]
-        watched = {direction: {(item["time"], tuple(item["lines"])) for item in selections
-                               if item["direction"] == direction} for direction in directions}
-        active = [direction for direction in directions if watched[direction]]
-        results = await asyncio.gather(*(query(anchors, direction, True, start, end)
-                                         for direction in active))
+        await refresh(start, manual=True)
+        if snapshot.get("status") == "fetch_error":
+            raise HomeAssistantError("Der VRN-Abruf ist fehlgeschlagen.")
         station_names = {"6000373": "Böhl-Iggelheim Bahnhof", "6002080": "Ludwigshafen Hbf"}
         trips = []
-        for direction, group in zip(active, results):
-            origin, destination = route_id if direction == "outbound" else route_id[::-1]
-            for trip in group:
-                if (trip["scheduled"], tuple(trip["lines"])) in watched[direction]:
-                    trips.append({**trip, "origin_name": station_names.get(origin) or trip["origin_name"],
-                                  "destination_name": station_names.get(destination) or trip["destination_name"]})
+        for group in snapshot["groups"]:
+            item = group["selection"]
+            if item not in selections:
+                continue
+            trip = group["selected"] or {}
+            departure = trip.get("departure") or group["scheduled_at"]
+            if not start <= timestamp(departure) <= end:
+                continue
+            origin, destination = route_id if item["direction"] == "outbound" else route_id[::-1]
+            trips.append({**trip, "departure": departure, "scheduled": item["time"],
+                          "lines": item["lines"], "missing": not trip,
+                          "origin_name": station_names.get(origin) or trip.get("origin_name"),
+                          "destination_name": station_names.get(destination) or trip.get("destination_name")})
         trips.sort(key=lambda trip: timestamp(trip["departure"]))
-        return {"trips": trips, "checked_at": dt_util.utcnow().isoformat()}
+        return {"trips": trips, "checked_at": snapshot.get("last_success") if selections else None}
 
     async def load_timetable(call):
         try:
@@ -230,6 +234,7 @@ async def async_setup(hass, config):
                 if not targets:
                     publish("school_free")
                     return
+            targets = current_targets(now, True)
             publish("refreshing")
             try:
                 fresh = []

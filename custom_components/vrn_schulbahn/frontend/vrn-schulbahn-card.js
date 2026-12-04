@@ -11,7 +11,7 @@ function delayLabel(minutes) {
   return `${minutes > 0 ? "+" : ""}${minutes} min`;
 }
 
-function journeyRow(trip, checkedAt, observation = {}) {
+function journeyRow(trip, observation = {}) {
   const saved = trip.delay == null && Number.isFinite(observation.delay);
   const cancelled = trip.cancelled || (trip.delay == null && trip.arrival_delay == null && observation.cancelled);
   const line = escapeHtml(trip.lines.join(" → "));
@@ -35,7 +35,7 @@ function journeyRow(trip, checkedAt, observation = {}) {
     description.push(changes === 1 ? "1 Umstieg" : `${changes} Umstiege`);
   }
 
-  if (checkedAt) description.push(`VRN-Abruf ${formatTime(checkedAt)} Uhr`);
+
 
   let status = "";
   if (cancelled) status = feedback("Fällt aus", { kind: "error" });
@@ -339,9 +339,9 @@ class VrnSchulbahnCard extends HTMLElement {
         if (!group?.selected) connections += row({
           title: `${tomorrowPrefix(group?.scheduled_at)}${selection.time} · ${selection.lines.join(" → ")}`,
           description: !group ? "Beobachtet" : !group.selected
-            ? `Fahrt aktuell nicht im VRN-Ergebnis · VRN-Abruf ${formatTime(group.checked_at)} Uhr` : "",
+            ? "Fahrt aktuell nicht im VRN-Ergebnis" : "",
         });
-        if (group?.selected) connections += journeyRow(group.selected, group.checked_at, group.observation);
+        if (group?.selected) connections += journeyRow(group.selected, group.observation);
       }
       if (direction.value === "outbound") content += connections;
       else if (connections || this.choosing) returnSection = section({
@@ -362,7 +362,7 @@ class VrnSchulbahnCard extends HTMLElement {
     const expanded = folds.get("vrn-departures-content") !== "false";
     this.shadowRoot.innerHTML = `<style>${UI_CSS}${cardCss}</style><ha-card><nav class="vrn-nav" aria-label="Schulbahn">${journeysButton}${statsButton}${choose}${action}</nav>${selectionPanel}${selectionNotice}${section({
       id: "vrn-departures", title: this.showStats ? "Verbindungsstatistik" : this.choosing ? (route || title) : title, content, expanded,
-    })}${returnSection}</ha-card>`;
+    })}${returnSection}${!this.showStats && !this.choosing ? fetchFooter(data.last_success) : ""}</ha-card>`;
     for (const fold of this.shadowRoot.querySelectorAll(".settings-fold")) {
       const id = fold.getAttribute("aria-controls");
       if (folds.has(id)) {
@@ -380,6 +380,10 @@ if (!customElements.get("vrn-schulbahn-card")) {
 const fetchClock = new Intl.DateTimeFormat("de-DE", {
   timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", second: "2-digit",
 });
+
+function fetchFooter(value) {
+  return value ? row({ description: "Letzter Abruf " + fetchClock.format(new Date(value)), title: "" }) : "";
+}
 
 class VrnEinkCard extends HTMLElement {
   constructor() {
@@ -426,18 +430,17 @@ class VrnEinkCard extends HTMLElement {
     for (const t of this.data?.trips ?? []) {
       const dep = Date.parse(t.departure);
       if (dep < now || dep > now + 7200000) continue;
-      const line = (stop, platform, train, value, planned, realtime, delay, checked = "") => {
+      const line = (stop, platform, train, value, planned, realtime, delay) => {
         const time = escapeHtml((t.cancelled ? planned : value) ?? "–");
-        const note = t.cancelled ? "fällt aus" : delay > 0 && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
+        const note = t.missing ? "Ohne VRN-Treffer" : t.cancelled ? "fällt aus" : delay > 0 && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
         return `<tr><td><b>${escapeHtml(stop ?? "–")}</b></td><td>Gl. ${escapeHtml(platform ?? "–")}</td>
           <td>${escapeHtml(train)}</td><td>${realtime && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
-          <td>${note}</td><td>${checked}</td></tr>`;
+          <td>${note}</td></tr>`;
       };
       const departure = line(t.origin_name, t.platform ?? t.planned_platform, t.lines[0],
         formatTime(dep), t.scheduled, t.delay != null, t.delay);
       const arrival = line(t.destination_name, t.arrival_platform, t.lines.at(-1),
-        t.arrival, t.arrival_scheduled, t.arrival_delay != null, t.arrival_delay,
-        "Abruf " + fetchClock.format(new Date(this.data.checked_at)));
+        t.arrival, t.arrival_scheduled, t.arrival_delay != null, t.arrival_delay);
       rows.push("<tbody>" + departure + arrival + "</tbody>");
     }
     const status = this.failed ? feedback("VRN-Abruf fehlgeschlagen", { kind: "error" })
@@ -449,7 +452,7 @@ class VrnEinkCard extends HTMLElement {
       td{vertical-align:top;padding:0 .25em;text-align:start}
       td:first-child{overflow-wrap:anywhere}
       tbody+tbody{border-top:1px solid var(--divider-color)}
-    </style><ha-card>${table}${status}</ha-card>`;
+    </style><ha-card>${table}${status}${fetchFooter(this.data?.checked_at)}</ha-card>`;
   }
 }
 if (!customElements.get("vrn-schulbahn-eink-card")) {
