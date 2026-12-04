@@ -390,39 +390,27 @@ class VrnEinkCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
   }
-  setConfig() {}
+  setConfig({ entity = "sensor.vrn_schulbahn" } = {}) {
+    this.entity = entity;
+    if (this.ha) this.hass = this.ha;
+  }
   set hass(value) {
     this.ha = value;
-    if (!this.started && this.isConnected) this.start();
+    const sensor = value.states[this.entity ?? "sensor.vrn_schulbahn"];
+    if (this.sensor === sensor && this.data) return;
+    this.sensor = sensor;
+    const attrs = sensor?.attributes;
+    this.data = attrs && { trips: attrs.display_trips ?? [], checked_at: attrs.last_success };
+    this.failed = !sensor || ["fetch_error", "unavailable", "calendar_error"].includes(sensor.state);
+    this.render();
   }
   connectedCallback() {
-    if (this.ha) this.start();
+    this.render();
+    // Update the local visibility window between sensor updates.
+    this.timer = setInterval(() => this.render(), 60000);
   }
   disconnectedCallback() {
     clearInterval(this.timer);
-    this.started = false;
-  }
-  start() {
-    if (this.started) return;
-    this.started = true;
-    this.refresh();
-    this.timer = setInterval(() => this.refresh(), 60000);
-  }
-  async refresh() {
-    if (this.busy) return;
-    this.busy = true;
-    this.render();
-    try {
-      const result = await this.ha.callWS({ type: "call_service", domain: "vrn_schulbahn",
-        service: "upcoming", service_data: {}, return_response: true });
-      this.data = result.response;
-      this.failed = false;
-    } catch {
-      this.failed = true;
-    } finally {
-      this.busy = false;
-      this.render();
-    }
   }
   render() {
     const now = Date.now();

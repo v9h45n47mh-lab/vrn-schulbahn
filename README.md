@@ -70,7 +70,7 @@ Verfügbarkeit der Prognosen und Meldungen hängt von den VRN-Daten ab.
 
 ### E-Ink-Karte
 
-Die zweite Dashboard-Karte ruft bei geöffneter Ansicht jede Minute die Fahrtrichtungen mit beobachteten Verbindungen ab.
+Die zweite Dashboard-Karte verwendet denselben Sensor und dieselben automatischen und manuellen VRN-Abrufe wie die normale Karte.
 Sie zeigt nur beobachtete Verbindungen der nächsten zwei Stunden. Pro Verbindung zeigt sie Abfahrt und Ankunft mit Gleis, Linie und Uhrzeit.
 Bei fehlender Echtzeitprognose erscheint die Fahrplanzeit.
 

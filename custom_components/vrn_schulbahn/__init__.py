@@ -79,11 +79,32 @@ async def async_setup(hass, config):
                                       vol.Length(min=1, max=12)),
     }
 
+    def display_trips():
+        station_names = {"6000373": "Böhl-Iggelheim Bahnhof", "6002080": "Ludwigshafen Hbf"}
+        trips = []
+        for group in snapshot["groups"]:
+            item = group["selection"]
+            if item not in selections:
+                continue
+            trip = group["selected"] or {}
+            departure = trip.get("departure") or group["scheduled_at"]
+            arrival = timestamp(group.get("arrival_at") or trip.get("arrival_at"))
+            visible_until = (arrival + NEXT_DAY_DELAY if arrival and not trip.get("cancelled")
+                             else timestamp(departure))
+            origin, destination = route_id if item["direction"] == "outbound" else route_id[::-1]
+            trips.append({**trip, "visible_until": visible_until.isoformat(), "departure": departure, "scheduled": item["time"],
+                          "lines": item["lines"], "missing": not trip,
+                          "origin_name": station_names.get(origin) or trip.get("origin_name"),
+                          "destination_name": station_names.get(destination) or trip.get("destination_name")})
+        trips.sort(key=lambda trip: timestamp(trip["departure"]))
+        return trips
+
     def publish(status, **details):
         snapshot.update(status=status, **details)
         if "groups" in details:
             display_store.async_delay_save(lambda: snapshot["groups"], 5)
         display = dict(snapshot)
+        display["display_trips"] = display_trips()
         display["groups"] = []
         for group in snapshot["groups"]:
             day = timestamp(group["scheduled_at"]).astimezone(ZONE).date().isoformat()
@@ -123,25 +144,8 @@ async def async_setup(hass, config):
         await refresh(start, manual=True)
         if snapshot.get("status") == "fetch_error":
             raise HomeAssistantError("Der VRN-Abruf ist fehlgeschlagen.")
-        station_names = {"6000373": "Böhl-Iggelheim Bahnhof", "6002080": "Ludwigshafen Hbf"}
-        trips = []
-        for group in snapshot["groups"]:
-            item = group["selection"]
-            if item not in selections:
-                continue
-            trip = group["selected"] or {}
-            departure = trip.get("departure") or group["scheduled_at"]
-            arrival = timestamp(group.get("arrival_at") or trip.get("arrival_at"))
-            visible_until = (arrival + NEXT_DAY_DELAY if arrival and not trip.get("cancelled")
-                             else timestamp(departure))
-            if timestamp(departure) > end or start >= visible_until:
-                continue
-            origin, destination = route_id if item["direction"] == "outbound" else route_id[::-1]
-            trips.append({**trip, "visible_until": visible_until.isoformat(), "departure": departure, "scheduled": item["time"],
-                          "lines": item["lines"], "missing": not trip,
-                          "origin_name": station_names.get(origin) or trip.get("origin_name"),
-                          "destination_name": station_names.get(destination) or trip.get("destination_name")})
-        trips.sort(key=lambda trip: timestamp(trip["departure"]))
+        trips = [trip for trip in display_trips() if timestamp(trip["departure"]) <= end
+                 and start < timestamp(trip["visible_until"])]
         return {"trips": trips, "checked_at": snapshot.get("last_success") if selections else None}
 
     async def load_timetable(call):
