@@ -45,3 +45,6 @@ set_connection:
 statistics:
   name: Verbindungsstatistik
   description: Liefert die gespeicherten Tagesbeobachtungen je ausgewählter Verbindung.
+upcoming:
+  name: Nächste Verbindungen
+  description: Liefert beide Fahrtrichtungen mit Echtzeitdaten für die nächsten zwei Stunden.

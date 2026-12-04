@@ -24,7 +24,7 @@ from .punctuality import archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.2.12"
+VERSION = "1.3.0"
 NEXT_DAY_DELAY = timedelta(minutes=5)
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
@@ -116,6 +116,16 @@ async def async_setup(hass, config):
             if isinstance(payload, Exception):
                 raise payload
         return select_journeys(payloads, start, end, ZONE)
+
+    async def upcoming(_call):
+        start = dt_util.utcnow()
+        end = start + timedelta(hours=2)
+        anchors = [start + timedelta(minutes=m) for m in (-30, 0, 30, 60, 90)]
+        results = await asyncio.gather(*(query(anchors, direction, True, start, end)
+                                         for direction in directions))
+        trips = sorted((trip for group in results for trip in group),
+                       key=lambda trip: timestamp(trip["departure"]))
+        return {"trips": trips, "checked_at": dt_util.utcnow().isoformat()}
 
     async def load_timetable(call):
         try:
@@ -304,6 +314,7 @@ async def async_setup(hass, config):
         ),
     ])
     add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+    hass.services.async_register(DOMAIN, "upcoming", upcoming, supports_response=SupportsResponse.ONLY)
     publish("idle")
     hass.services.async_register(DOMAIN, "statistics", statistics,
                                  supports_response=SupportsResponse.ONLY)
