@@ -38,6 +38,17 @@ def timestamp(value):
     return datetime.fromisoformat(value).astimezone(timezone.utc) if value else None
 
 
+def station_name(stop):
+    parent = stop.get("parent") or {}
+    candidates = [parent.get("name"), parent.get("disassembledName"), stop.get("name"),
+                  stop.get("disassembledName")]
+    platform = str((stop.get("properties") or {}).get("platformName", "")).casefold()
+    for name in candidates:
+        if isinstance(name, str) and name.strip() and name.casefold() != platform and not name.strip().isdigit():
+            return name
+    return None
+
+
 def itinerary_key(legs):
     return tuple(
         (leg.get("transportation", {}).get("id"),
@@ -99,8 +110,8 @@ def select_journeys(payloads, start, end, zone):
             properties = origin.get("properties", {})
             row = {
                 "lines": [leg["transportation"]["number"] for leg in transit],
-                "origin_name": origin.get("disassembledName") or origin.get("name"),
-                "destination_name": destination.get("disassembledName") or destination.get("name"),
+                "origin_name": station_name(origin),
+                "destination_name": station_name(destination),
                 "arrival_scheduled": arrival_scheduled.astimezone(zone).strftime("%H:%M") if arrival_scheduled else None,
                 "scheduled": scheduled.astimezone(zone).strftime("%H:%M"),
                 "scheduled_at": scheduled.isoformat(),

@@ -426,21 +426,26 @@ class VrnEinkCard extends HTMLElement {
     for (const t of this.data?.trips ?? []) {
       const dep = Date.parse(t.departure);
       if (dep < now || dep > now + 7200000) continue;
-      const time = (actual, plan, delay) => t.cancelled ? plan + " · fällt aus"
-        : (actual ?? "–") + (delay > 0 ? " (geplant: " + plan + ")" : "");
+      const displayTime = (value, planned, hasRealtime, delay) => {
+        if (t.cancelled) return escapeHtml(planned ?? "–") + " · fällt aus";
+        const text = escapeHtml(value ?? "–");
+        return (hasRealtime ? "<b>" + text + "</b>" : text)
+          + (delay > 0 && planned ? " (geplant: " + escapeHtml(planned) + ")" : "");
+      };
+      const from = "<b>" + escapeHtml(t.origin_name ?? "–") + "</b>";
       const line = (stop, platform, train, when) =>
-        [stop ?? "–", "Gl. " + (platform ?? "–"), train, when].join(" · ");
-      const from = line(t.origin_name, t.platform ?? t.planned_platform, t.lines[0],
-        time(formatTime(dep), t.scheduled, t.delay));
-      const to = line(t.destination_name, t.arrival_platform, t.lines.at(-1),
-        time(t.arrival, t.arrival_scheduled ?? "–", t.arrival_delay));
-      rows.push('<section><div>' + escapeHtml(from) + '</div><div>' + escapeHtml(to)
-        + ' · Abruf ' + fetchClock.format(new Date(this.data.checked_at)) + '</div></section>');
+        [stop, "Gl. " + escapeHtml(platform ?? "–"), escapeHtml(train), when].join(" · ");
+      const departure = line(from, t.platform ?? t.planned_platform, t.lines[0],
+        displayTime(formatTime(dep), t.scheduled, t.delay != null, t.delay));
+      const arrival = line(escapeHtml(t.destination_name ?? "–"), t.arrival_platform, t.lines.at(-1),
+        displayTime(t.arrival, t.arrival_scheduled, t.arrival_delay != null, t.arrival_delay));
+      rows.push('<div class="setting-row"><div class="row-text"><div>' + departure + '</div><div>'
+        + arrival + ' · Abruf ' + fetchClock.format(new Date(this.data.checked_at)) + '</div></div></div>');
     }
-    const status = this.failed ? "VRN-Abruf fehlgeschlagen" : !this.data ? "Verbindungen werden geladen …"
-      : !rows.length ? "Keine Abfahrt in den nächsten zwei Stunden." : "";
-    this.shadowRoot.innerHTML = '<style>ha-card{display:block;background:white;color:black;padding:6px;font:600 clamp(10px,2.4vw,16px)/1.35 sans-serif}section{padding:4px 0}section+section{border-top:1px solid black}</style><ha-card>'
-      + rows.join("") + status + '</ha-card>';
+    const status = this.failed ? feedback("VRN-Abruf fehlgeschlagen", { kind: "error" })
+      : !this.data ? loadingState("Verbindungen werden geladen …")
+      : !rows.length ? emptyState("Keine beobachtete Abfahrt in den nächsten zwei Stunden.") : "";
+    this.shadowRoot.innerHTML = `<style>${UI_CSS}</style><ha-card>${rows.join("")}${status}</ha-card>`;
   }
 }
 if (!customElements.get("vrn-schulbahn-eink-card")) {
