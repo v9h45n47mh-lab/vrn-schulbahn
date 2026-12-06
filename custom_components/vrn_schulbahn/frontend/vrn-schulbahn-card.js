@@ -336,11 +336,6 @@ class VrnSchulbahnCard extends HTMLElement {
           continue;
         }
         const group = (data.groups ?? []).filter((item) => sameConnection(selection, item.selection)).at(-1);
-        if (!group?.selected) connections += row({
-          title: `${tomorrowPrefix(group?.scheduled_at)}${selection.time} · ${selection.lines.join(" → ")}`,
-          description: !group ? "Beobachtet" : !group.selected
-            ? "Fahrt aktuell nicht im VRN-Ergebnis" : "",
-        });
         if (group?.selected) connections += journeyRow(group.selected, group.observation);
       }
       if (direction.value === "outbound") content += connections;

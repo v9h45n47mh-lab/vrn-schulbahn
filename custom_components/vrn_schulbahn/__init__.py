@@ -24,7 +24,7 @@ from .punctuality import archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.3.6"
+VERSION = "1.3.7"
 NEXT_DAY_DELAY = timedelta(minutes=15)
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
@@ -84,7 +84,7 @@ async def async_setup(hass, config):
         trips = []
         for group in snapshot["groups"]:
             item = group["selection"]
-            if item not in selections:
+            if item not in selections or not group["selected"]:
                 continue
             trip = group["selected"] or {}
             departure = trip.get("departure") or group["scheduled_at"]
@@ -190,7 +190,8 @@ async def async_setup(hass, config):
             arrival = timestamp(group.get("arrival_at")) if group else None
             due_check = arrival and now >= arrival and not group.get("arrival_checked")
             rollover = arrival and now >= arrival + NEXT_DAY_DELAY and not due_check
-            preview_due = service_day == day and rollover and not preview
+            missing_due = group is not None and not group["selected"] and not arrival and now >= planned
+            preview_due = service_day == day and (rollover or missing_due) and not preview
             if service_day == day and (preview or preview_due or is_active(now, next_planned, next_planned)):
                 planned, group, service_day = next_planned, preview, tomorrow
                 due_check = False
@@ -203,9 +204,9 @@ async def async_setup(hass, config):
             overnight_due = (service_day == day and not group and prior and prior.get("arrival_at")
                              and timestamp(prior["arrival_at"]).astimezone(ZONE).date() == day
                              and now >= timestamp(prior["arrival_at"]) + NEXT_DAY_DELAY)
-            bootstrap = service_day == day and day.weekday() < 5 and group is None and now >= planned + timedelta(minutes=5)
+            bootstrap = service_day == day and group is None and now >= planned
             if manual or active or due_check or preview_due or overnight_due or bootstrap:
-                targets.append((selection, planned, reference, service_day, bool(preview_due or due_check or overnight_due)))
+                targets.append((selection, planned, reference, service_day, bool(preview_due or due_check or overnight_due or bootstrap)))
         return targets
 
     async def is_school_day(day):
@@ -276,6 +277,18 @@ async def async_setup(hass, config):
                         if not trip and old.get("selected") and now >= timestamp(old["reference"]):
                             group["selected"] = old["selected"]
                     fresh.extend(groups)
+                    # A first lookup after departure can establish today's absence in this refresh.
+                    today = now.astimezone(ZONE).date()
+                    tomorrow = today + timedelta(days=1)
+                    next_checks = [(group["selection"], scheduled_at(group["selection"], tomorrow, ZONE))
+                                   for group in groups if not group["selected"] and not group["arrival_at"]
+                                   and timestamp(group["scheduled_at"]).astimezone(ZONE).date() == today
+                                   and now >= timestamp(group["scheduled_at"])]
+                    if next_checks:
+                        times = [planned for _, planned in next_checks]
+                        next_trips = await query(times, direction, True, min(times) - 2 * step,
+                                                 max(times) + 2 * step)
+                        fresh.extend(monitor_group(item, planned, next_trips) for item, planned in next_checks)
             except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as error:
                 LOGGER.debug("VRN-Abruf fehlgeschlagen: %s", error)
                 publish("fetch_error")
