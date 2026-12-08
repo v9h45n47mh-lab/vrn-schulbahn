@@ -420,7 +420,7 @@ class VrnEinkCard extends HTMLElement {
         const note = t.missing ? "Ohne VRN-Treffer" : t.cancelled ? "fällt aus"
           : late && planned ? "(geplant: " + escapeHtml(planned) + ")" : "";
         return `<tr>${leading}<td class="station">${escapeHtml(stop ?? "–")}</td>
-          <td>Gl. ${escapeHtml(platform ?? "–")}</td><td>${delay != null && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
+          <td class="platform">Gl. ${escapeHtml(platform ?? "–")}</td><td class="time">${delay != null && !t.cancelled ? "<b>" + time + "</b>" : time}</td>
           <td>${note}</td><td class="delay">${late ? "<b>+ " + escapeHtml(String(delay)) + " Min</b>" : ""}</td></tr>`;
       };
       const departure = line(t.origin_name, t.platform ?? t.planned_platform, formatTime(dep), t.scheduled, t.delay, lineCell);
@@ -433,16 +433,23 @@ class VrnEinkCard extends HTMLElement {
       : !this.data ? loadingState("Verbindungen werden geladen …")
       : !rows.length ? emptyState("Keine beobachtete Abfahrt in den nächsten zwei Stunden.") : "";
     const table = rows.length ? '<table aria-label="Beobachtete Verbindungen">' + rows.join("") + '</table>' : "";
-    this.shadowRoot.innerHTML = `<style>${UI_CSS}
-      table{border-collapse:collapse;width:100%;font:inherit}
-      td{vertical-align:top;padding:0 .25em;text-align:start}
-      .station{overflow-wrap:anywhere}
-      .train{vertical-align:middle;text-align:center}
-      .delay{white-space:nowrap}
-      tbody+tbody tr:first-child td{padding-top:.4em}
-      tbody:not(:last-child) tr:last-child td{padding-bottom:.4em}
-      tbody+tbody{border-top:1px solid var(--divider-color)}
-    </style><ha-card>${table}${status}${fetchFooter(this.data?.checked_at)}</ha-card>`;
+    const lastFetch = this.data?.checked_at;
+    const footer = lastFetch ? `<footer>Letzter Abruf ${fetchClock.format(new Date(lastFetch))}</footer>` : "";
+    this.shadowRoot.innerHTML = `<style>
+      :host{display:block;color-scheme:light}
+      ha-card{display:block;box-sizing:border-box;padding:12px 16px;background:#fff;color:#000;
+        border:0;border-radius:0;box-shadow:none;font:20px/1.2 Arial,sans-serif}
+      table{border-collapse:collapse;width:100%;font:inherit;font-variant-numeric:tabular-nums}
+      td{vertical-align:top;padding:3px 4px;text-align:start}
+      .station{overflow-wrap:anywhere;font-weight:400}
+      .train{vertical-align:middle;text-align:center;font-size:26px}
+      .time,.platform,.delay{white-space:nowrap}
+      .time{font-size:24px}
+      tbody tr:first-child .time,.delay{font-weight:700}
+      tbody+tbody{border-top:2px solid #000}
+      .empty,.hint,.fui-feedback{margin:0;font:700 26px/1.2 Arial,sans-serif;color:#000}
+      footer{margin-top:12px;font:700 18px/1.2 Arial,sans-serif;color:#000}
+    </style><ha-card>${table}${status}${footer}</ha-card>`;
   }
 }
 if (!customElements.get("vrn-schulbahn-eink-card")) {
