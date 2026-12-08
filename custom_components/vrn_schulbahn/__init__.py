@@ -24,7 +24,7 @@ from .punctuality import archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.3.7"
+VERSION = "1.3.8"
 NEXT_DAY_DELAY = timedelta(minutes=15)
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
@@ -192,13 +192,13 @@ async def async_setup(hass, config):
             rollover = arrival and now >= arrival + NEXT_DAY_DELAY and not due_check
             missing_due = group is not None and not group["selected"] and not arrival and now >= planned
             preview_due = service_day == day and (rollover or missing_due) and not preview
-            if service_day == day and (preview or preview_due or is_active(now, next_planned, next_planned)):
+            if service_day == day and (preview or preview_due or is_active(now, next_planned, next_planned, selection)):
                 planned, group, service_day = next_planned, preview, tomorrow
                 due_check = False
             reference = timestamp(group["reference"]) if group else planned
             arrival = timestamp(group.get("arrival_at")) if group else None
             window_end = arrival or reference
-            active = service_day.weekday() < 5 and is_active(now, planned, window_end)
+            active = service_day.weekday() < 5 and is_active(now, planned, window_end, selection)
             if group and group.get("arrival_actual") and arrival and now > arrival:
                 active = False
             overnight_due = (service_day == day and not group and prior and prior.get("arrival_at")

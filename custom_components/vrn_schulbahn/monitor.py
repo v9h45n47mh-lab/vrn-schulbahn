@@ -4,15 +4,18 @@ from datetime import datetime, time, timedelta, timezone
 
 from .efa import timestamp
 
-LEAD = timedelta(minutes=30)
+DEFAULT_LEAD = timedelta(minutes=30)
+MORNING_LEAD = timedelta(hours=1)
 
 
 def scheduled_at(selection, day, zone):
     return datetime.combine(day, time.fromisoformat(selection["time"]), zone).astimezone(timezone.utc)
 
 
-def is_active(now, planned, reference):
-    return planned - LEAD <= now <= max(planned, reference)
+def is_active(now, planned, reference, selection):
+    morning = selection["direction"] == "outbound" and selection["time"] < "12:00"
+    lead = MORNING_LEAD if morning else DEFAULT_LEAD
+    return planned - lead <= now <= max(planned, reference)
 
 
 def monitor_group(selection, scheduled, trips, previous_reference=None):

@@ -53,7 +53,7 @@ in umgekehrter Reihenfolge.
 
 Fünf Minuten nach der Ankunft wechselt jede gespeicherte Verbindung zum Fahrplan des Folgetags.
 
-Der automatische Abruf beginnt je Fahrt 30 Minuten vor der Soll-Abfahrt.
+Für Hinfahrten vor 12:00 Uhr beginnt der automatische Abruf 60 Minuten vor der Soll-Abfahrt, für alle anderen Fahrten 30 Minuten vorher.
 Er erfolgt auch während der Fahrt minütlich bis zur Ankunft. Die aktuelle
 VRN-Ankunftsprognose bestimmt das Ende, ersatzweise die planmäßige Ankunft. Schulfreie Tage werden laut den konfigurierten
 Kalendern übersprungen. Das Rundpfeil-Symbol ruft die Auswahl für heute
