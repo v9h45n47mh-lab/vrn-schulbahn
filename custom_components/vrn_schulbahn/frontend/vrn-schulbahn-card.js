@@ -95,8 +95,8 @@ class VrnSchulbahnCard extends HTMLElement {
     this.timetable = null;
     this.shadowRoot.addEventListener("change", ({ target }) => {
       if (["vrn-before", "vrn-after"].includes(target.id)) {
-        this.intervalDraft = { ...this.intervalDraft, [target.id.slice(4)]: Number(target.value) };
-        this.intervalMessage = "";
+        this.windowDraft = { ...this.windowDraft, [target.id.slice(4)]: Number(target.value) };
+        this.windowMessage = "";
         this.render();
         return;
       }
@@ -135,10 +135,10 @@ class VrnSchulbahnCard extends HTMLElement {
     }, 1000 * 30);
     this.unbind = bindUI(this.shadowRoot, ({ action, data }) => {
       if (action === "refresh") this.refresh();
-      if (action === "save-intervals") this.saveIntervals();
+      if (action === "save-windows") this.saveWindows();
       if (action === "choose") {
-        this.intervalDraft = null;
-        this.intervalMessage = "";
+        this.windowDraft = null;
+        this.windowMessage = "";
         this.showStats = false;
         this.choosing = !this.choosing;
         this.render();
@@ -227,37 +227,37 @@ class VrnSchulbahnCard extends HTMLElement {
     }
   }
 
-  async saveIntervals() {
+  async saveWindows() {
     this.editing = true;
     this.render();
     try {
-      await this.ha.callService("vrn_schulbahn", "set_intervals", {
-        ...this.ha.states[this.config.entity].attributes.intervals, ...this.intervalDraft,
+      await this.ha.callService("vrn_schulbahn", "set_windows", {
+        ...this.ha.states[this.config.entity].attributes.windows, ...this.windowDraft,
       });
-      this.intervalDraft = null;
-      this.intervalMessage = "Intervalle gespeichert.";
+      this.windowDraft = null;
+      this.windowMessage = "Zeitfenster gespeichert.";
     } catch (error) {
-      this.intervalMessage = error.message || "Speichern fehlgeschlagen.";
+      this.windowMessage = error.message || "Speichern fehlgeschlagen.";
     } finally {
       this.editing = false;
       this.render();
     }
   }
 
-  intervalSettings(data) {
-    const values = { ...data.intervals, ...this.intervalDraft };
-    const interval = (key, label, max) => selectField({
-      id: "vrn-" + key, label, value: String(values[key] ?? 1), disabled: this.editing,
-      options: Array.from({ length: max }, (_, i) => ({
-        value: String(i + 1), label: i ? `Alle ${i + 1} Minuten` : "Jede Minute",
+  windowSettings(data) {
+    const values = { ...data.windows, ...this.windowDraft };
+    const duration = (key, label, fallback) => selectField({
+      id: "vrn-" + key, label, value: String(values[key] ?? fallback), disabled: this.editing,
+      options: Array.from({ length: 121 }, (_, i) => ({
+        value: String(i), label: i === 1 ? "1 Minute" : `${i} Minuten`,
       })),
     });
-    const content = interval("before", "Vor Abfahrt", 60)
-      + interval("after", "Nach Ankunft (15 Minuten lang)", 15)
-      + button({ label: "Intervalle speichern", action: "save-intervals",
-        disabled: this.editing || !this.intervalDraft || !data.intervals })
-      + (this.intervalMessage ? feedback(this.intervalMessage) : "");
-    return section({ id: "vrn-intervals", title: "Automatische Aktualisierung", content });
+    const content = duration("before", "Vor Abfahrt", 60)
+      + duration("after", "Nach Ankunft", 15)
+      + button({ label: "Zeitfenster speichern", action: "save-windows",
+        disabled: this.editing || !this.windowDraft || !data.windows })
+      + (this.windowMessage ? feedback(this.windowMessage) : "");
+    return section({ id: "vrn-windows", title: "Minütliche Aktualisierung", content });
   }
 
   chooser() {
@@ -362,7 +362,7 @@ class VrnSchulbahnCard extends HTMLElement {
       content += feedback(note, { kind: error ? "error" : "info" });
     }
     if (busy) content += loadingState("VRN-Daten werden abgerufen …");
-    const selectionPanel = this.choosing ? this.intervalSettings(data) + this.chooser() : "";
+    const selectionPanel = this.choosing ? this.windowSettings(data) + this.chooser() : "";
     if (!this.selections.length) content += emptyState("Wähle die Verbindungen aus, die du beobachten möchtest.");
     const selectionNotice = this.choosing ? content : "";
     if (this.choosing) content = "";

@@ -24,8 +24,7 @@ from .punctuality import archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.3.10"
-NEXT_DAY_DELAY = timedelta(minutes=15)
+VERSION = "1.3.11"
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
 SENSOR = "sensor.vrn_schulbahn"
@@ -56,7 +55,7 @@ async def async_setup(hass, config):
     store = Store(hass, 1, f"{DOMAIN}.selections")
     saved = await store.async_load() or {}
     selections = saved.get("selections", [])
-    intervals = saved.get("intervals", {"before": 1, "after": 1})
+    windows = saved.get("windows", {"before": 60, "after": 15})
     archive_store = Store(hass, 1, f"{DOMAIN}.journey_history")
     archive = await archive_store.async_load() or {}
     route_id = (settings["origin"], settings["destination"])
@@ -69,7 +68,7 @@ async def async_setup(hass, config):
 
     display_store = Store(hass, 1, f"{DOMAIN}.display.{route_id[0]}.{route_id[1]}")
     restored = await display_store.async_load() or []
-    snapshot = {"intervals": intervals, "selections": selections, "groups": [
+    snapshot = {"windows": windows, "selections": selections, "groups": [
         group for group in restored if group["selection"] in selections
     ]}
     directions = ("outbound", "return")
@@ -81,6 +80,9 @@ async def async_setup(hass, config):
                                       vol.Length(min=1, max=12)),
     }
 
+    def display_duration():
+        return timedelta(minutes=max(15, windows["after"]))
+
     def display_trips():
         station_names = {"6000373": "Böhl-Iggelheim Bahnhof", "6002080": "Ludwigshafen Hbf"}
         trips = []
@@ -91,7 +93,7 @@ async def async_setup(hass, config):
             trip = group["selected"] or {}
             departure = trip.get("departure") or group["scheduled_at"]
             arrival = timestamp(group.get("arrival_at") or trip.get("arrival_at"))
-            visible_until = (arrival + NEXT_DAY_DELAY if arrival and not trip.get("cancelled")
+            visible_until = (arrival + display_duration() if arrival and not trip.get("cancelled")
                              else timestamp(departure))
             origin, destination = route_id if item["direction"] == "outbound" else route_id[::-1]
             trips.append({**trip, "visible_until": visible_until.isoformat(), "departure": departure, "scheduled": item["time"],
@@ -167,8 +169,6 @@ async def async_setup(hass, config):
         ]}
 
     def current_targets(now, manual):
-        last = timestamp(snapshot.get("last_success"))
-        elapsed = now - last.replace(second=0, microsecond=0) if last else timedelta.max
         day = now.astimezone(ZONE).date()
         previous = {
             (group["selection"]["direction"], group["selection"]["time"],
@@ -186,32 +186,27 @@ async def async_setup(hass, config):
             service_day = day
             yesterday = day - timedelta(days=1)
             _, prior = lookup(yesterday)
-            if prior and prior.get("arrival_at") and now < timestamp(prior["arrival_at"]) + NEXT_DAY_DELAY:
+            if prior and prior.get("arrival_at") and now < timestamp(prior["arrival_at"]) + display_duration():
                 service_day = yesterday
             planned, group = lookup(service_day)
             tomorrow = day + timedelta(days=1)
             next_planned, preview = lookup(tomorrow)
             arrival = timestamp(group.get("arrival_at")) if group else None
             due_check = arrival and now >= arrival and not group.get("arrival_checked")
-            rollover = arrival and now >= arrival + NEXT_DAY_DELAY and not due_check
+            rollover = arrival and now >= arrival + display_duration() and not due_check
             missing_due = group is not None and not group["selected"] and not arrival and now >= planned
             preview_due = service_day == day and (rollover or missing_due) and not preview
-            if service_day == day and (preview or preview_due or is_active(now, next_planned, next_planned, selection)):
+            if service_day == day and (preview or preview_due or is_active(now, next_planned, next_planned, windows)):
                 planned, group, service_day = next_planned, preview, tomorrow
                 due_check = False
             reference = timestamp(group["reference"]) if group else planned
             arrival = timestamp(group.get("arrival_at")) if group else None
-            window_end = arrival or reference
-            if arrival and now > arrival:
-                active = now < arrival + NEXT_DAY_DELAY
-                minutes = intervals["after"]
-            else:
-                active = is_active(now, planned, window_end, selection)
-                minutes = intervals["before"] if now < planned else 1
-            active = service_day.weekday() < 5 and active and elapsed >= timedelta(minutes=minutes)
+            window_end = (arrival + timedelta(minutes=windows["after"])
+                          if arrival else max(planned, reference))
+            active = service_day.weekday() < 5 and is_active(now, planned, window_end, windows)
             overnight_due = (service_day == day and not group and prior and prior.get("arrival_at")
                              and timestamp(prior["arrival_at"]).astimezone(ZONE).date() == day
-                             and now >= timestamp(prior["arrival_at"]) + NEXT_DAY_DELAY)
+                             and now >= timestamp(prior["arrival_at"]) + display_duration())
             bootstrap = service_day == day and group is None and now >= planned
             if manual or active or due_check or preview_due or overnight_due or bootstrap:
                 targets.append((selection, planned, reference, service_day, bool(preview_due or due_check or overnight_due or bootstrap)))
@@ -316,13 +311,13 @@ async def async_setup(hass, config):
                 group["checked_at"] = checked_at
             publish("ready", groups=groups, last_success=checked_at)
 
-    async def set_intervals(call):
-        nonlocal intervals
+    async def set_windows(call):
+        nonlocal windows
         updated = {key: call.data[key] for key in ("before", "after")}
         async with lock:
-            await store.async_save({"selections": selections, "intervals": updated})
-            intervals = updated
-            publish(snapshot["status"], intervals=intervals)
+            await store.async_save({"selections": selections, "windows": updated})
+            windows = updated
+            publish(snapshot["status"], windows=windows)
 
     async def update_selection(call):
         nonlocal selections
@@ -334,7 +329,7 @@ async def async_setup(hass, config):
             if len(updated) > 24:
                 raise HomeAssistantError("Maximal 24 Verbindungen können beobachtet werden.")
             updated.sort(key=lambda selection: (selection["direction"], selection["time"]))
-            await store.async_save({"selections": updated, "intervals": intervals})
+            await store.async_save({"selections": updated, "windows": windows})
             selections = updated
             publish(snapshot["status"], selections=updated, groups=[
                 group for group in snapshot["groups"] if group["selection"] in updated
@@ -347,7 +342,7 @@ async def async_setup(hass, config):
                 group for group in snapshot["groups"]
                 if timestamp(group["scheduled_at"]).astimezone(ZONE).date() >= local.date()
                 or timestamp(group["reference"]) >= now
-                or (group.get("arrival_at") and now < timestamp(group["arrival_at"]) + NEXT_DAY_DELAY + timedelta(minutes=2))
+                or (group.get("arrival_at") and now < timestamp(group["arrival_at"]) + display_duration() + timedelta(minutes=2))
             ]
             if len(groups) != len(snapshot["groups"]):
                 publish("ready" if groups else "idle", groups=groups,
@@ -370,9 +365,9 @@ async def async_setup(hass, config):
     hass.services.async_register(DOMAIN, "statistics", statistics,
                                  supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "refresh", manual_refresh)
-    hass.services.async_register(DOMAIN, "set_intervals", set_intervals, schema=vol.Schema({
-        vol.Required("before"): vol.All(int, vol.Range(min=1, max=60)),
-        vol.Required("after"): vol.All(int, vol.Range(min=1, max=15)),
+    hass.services.async_register(DOMAIN, "set_windows", set_windows, schema=vol.Schema({
+        vol.Required("before"): vol.All(int, vol.Range(min=0, max=120)),
+        vol.Required("after"): vol.All(int, vol.Range(min=0, max=120)),
     }))
     hass.services.async_register(DOMAIN, "timetable", load_timetable, schema=vol.Schema({
         vol.Required("direction"): vol.In(directions),

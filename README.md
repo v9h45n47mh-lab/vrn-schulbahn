@@ -51,12 +51,11 @@ Die Auswahl gilt wiederkehrend an Schultagen und lässt sich über das
 Entfernen-Symbol jederzeit ändern. Die Rückfahrt verwendet Start und Ziel
 in umgekehrter Reihenfolge.
 
-Unter **Zahnrad → Automatische Aktualisierung** stellst du die Intervalle vor der geplanten Abfahrt (1–60 Minuten) und nach der Ankunft (1–15 Minuten) ein. Standard ist jeweils eine Minute. Nach 15 Minuten wechselt die Anzeige zum Folgetag. Bei 15 Minuten Intervall erfolgt nach der Ankunft direkt dieser Wechsel.
+Unter **Zahnrad → Minütliche Aktualisierung** stellst du für alle Fahrten ein, wie viele Minuten vor der Soll-Abfahrt und nach der Ankunft minütlich abgerufen wird (je 0–120 Minuten). Standard sind 60 Minuten vorher und 15 Minuten danach. Die früheren Abrufintervalle aus 1.3.10 werden zurückgesetzt. Die Verbindungsauswahl bleibt erhalten.
 
-Jeder Abruf aktualisiert alle beobachteten Verbindungen beider Karten. Bei Überschneidungen gilt das kürzeste aktive Intervall. Ankunftsprüfung und Tageswechsel bleiben unabhängig davon erhalten.
+Während der Fahrt wird immer minütlich aktualisiert. Ein aktives Zeitfenster genügt, damit beide Karten alle beobachteten Verbindungen gemeinsam aktualisieren. Angekommene Züge bleiben mindestens 15 Minuten sichtbar, bei längerem Nachlauf bis zu dessen Ende. Ankunftsprüfung und Wechsel zum Folgetag erfolgen auch bei kürzerem Nachlauf.
 
-Für Hinfahrten vor 12:00 Uhr beginnt der automatische Abruf 60 Minuten vor der Soll-Abfahrt, für alle anderen Fahrten 30 Minuten vorher.
-Er erfolgt auch während der Fahrt minütlich bis zur Ankunft. Die aktuelle
+Die aktuelle
 VRN-Ankunftsprognose bestimmt das Ende, ersatzweise die planmäßige Ankunft. Schulfreie Tage werden laut den konfigurierten
 Kalendern übersprungen. Das Rundpfeil-Symbol ruft die Auswahl für heute
 manuell ab.

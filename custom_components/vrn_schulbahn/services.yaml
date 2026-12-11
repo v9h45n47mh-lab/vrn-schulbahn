@@ -49,17 +49,17 @@ upcoming:
   name: Nächste Verbindungen
   description: Liefert beide Fahrtrichtungen mit Echtzeitdaten für die nächsten zwei Stunden.
 
-set_intervals:
-  name: Abrufintervalle speichern
-  description: Automatische Aktualisierung aller beobachteten Verbindungen.
+set_windows:
+  name: Zeitfenster speichern
+  description: Minütliche Aktualisierung aller beobachteten Verbindungen.
   fields:
     before:
       name: Vor Abfahrt
       required: true
       selector:
         number:
-          min: 1
-          max: 60
+          min: 0
+          max: 120
           step: 1
           unit_of_measurement: min
     after:
@@ -67,7 +67,7 @@ set_intervals:
       required: true
       selector:
         number:
-          min: 1
-          max: 15
+          min: 0
+          max: 120
           step: 1
           unit_of_measurement: min
