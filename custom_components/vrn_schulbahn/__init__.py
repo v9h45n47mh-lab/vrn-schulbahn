@@ -24,7 +24,7 @@ from .punctuality import archive_groups, connection_key
 from .monitor import is_active, monitor_group, scheduled_at
 
 DOMAIN = "vrn_schulbahn"
-VERSION = "1.3.9"
+VERSION = "1.3.10"
 NEXT_DAY_DELAY = timedelta(minutes=15)
 FRONTEND_URL = "/vrn_schulbahn"
 CARD_URL = f"{FRONTEND_URL}/vrn-schulbahn-card.js"
@@ -54,7 +54,9 @@ async def async_setup(hass, config):
     session = async_get_clientsession(hass)
     lock = asyncio.Lock()
     store = Store(hass, 1, f"{DOMAIN}.selections")
-    selections = (await store.async_load() or {}).get("selections", [])
+    saved = await store.async_load() or {}
+    selections = saved.get("selections", [])
+    intervals = saved.get("intervals", {"before": 1, "after": 1})
     archive_store = Store(hass, 1, f"{DOMAIN}.journey_history")
     archive = await archive_store.async_load() or {}
     route_id = (settings["origin"], settings["destination"])
@@ -67,7 +69,7 @@ async def async_setup(hass, config):
 
     display_store = Store(hass, 1, f"{DOMAIN}.display.{route_id[0]}.{route_id[1]}")
     restored = await display_store.async_load() or []
-    snapshot = {"selections": selections, "groups": [
+    snapshot = {"intervals": intervals, "selections": selections, "groups": [
         group for group in restored if group["selection"] in selections
     ]}
     directions = ("outbound", "return")
@@ -165,6 +167,8 @@ async def async_setup(hass, config):
         ]}
 
     def current_targets(now, manual):
+        last = timestamp(snapshot.get("last_success"))
+        elapsed = now - last.replace(second=0, microsecond=0) if last else timedelta.max
         day = now.astimezone(ZONE).date()
         previous = {
             (group["selection"]["direction"], group["selection"]["time"],
@@ -198,9 +202,13 @@ async def async_setup(hass, config):
             reference = timestamp(group["reference"]) if group else planned
             arrival = timestamp(group.get("arrival_at")) if group else None
             window_end = arrival or reference
-            active = service_day.weekday() < 5 and is_active(now, planned, window_end, selection)
-            if group and group.get("arrival_actual") and arrival and now > arrival:
-                active = False
+            if arrival and now > arrival:
+                active = now < arrival + NEXT_DAY_DELAY
+                minutes = intervals["after"]
+            else:
+                active = is_active(now, planned, window_end, selection)
+                minutes = intervals["before"] if now < planned else 1
+            active = service_day.weekday() < 5 and active and elapsed >= timedelta(minutes=minutes)
             overnight_due = (service_day == day and not group and prior and prior.get("arrival_at")
                              and timestamp(prior["arrival_at"]).astimezone(ZONE).date() == day
                              and now >= timestamp(prior["arrival_at"]) + NEXT_DAY_DELAY)
@@ -308,6 +316,14 @@ async def async_setup(hass, config):
                 group["checked_at"] = checked_at
             publish("ready", groups=groups, last_success=checked_at)
 
+    async def set_intervals(call):
+        nonlocal intervals
+        updated = {key: call.data[key] for key in ("before", "after")}
+        async with lock:
+            await store.async_save({"selections": selections, "intervals": updated})
+            intervals = updated
+            publish(snapshot["status"], intervals=intervals)
+
     async def update_selection(call):
         nonlocal selections
         item = {key: call.data[key] for key in ("direction", "time", "lines")}
@@ -318,7 +334,7 @@ async def async_setup(hass, config):
             if len(updated) > 24:
                 raise HomeAssistantError("Maximal 24 Verbindungen können beobachtet werden.")
             updated.sort(key=lambda selection: (selection["direction"], selection["time"]))
-            await store.async_save({"selections": updated})
+            await store.async_save({"selections": updated, "intervals": intervals})
             selections = updated
             publish(snapshot["status"], selections=updated, groups=[
                 group for group in snapshot["groups"] if group["selection"] in updated
@@ -354,6 +370,10 @@ async def async_setup(hass, config):
     hass.services.async_register(DOMAIN, "statistics", statistics,
                                  supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "refresh", manual_refresh)
+    hass.services.async_register(DOMAIN, "set_intervals", set_intervals, schema=vol.Schema({
+        vol.Required("before"): vol.All(int, vol.Range(min=1, max=60)),
+        vol.Required("after"): vol.All(int, vol.Range(min=1, max=15)),
+    }))
     hass.services.async_register(DOMAIN, "timetable", load_timetable, schema=vol.Schema({
         vol.Required("direction"): vol.In(directions),
         vol.Required("date"): vol.Match(r"^\d{4}-\d{2}-\d{2}$"),

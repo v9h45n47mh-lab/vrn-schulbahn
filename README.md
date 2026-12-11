@@ -51,7 +51,9 @@ Die Auswahl gilt wiederkehrend an Schultagen und lässt sich über das
 Entfernen-Symbol jederzeit ändern. Die Rückfahrt verwendet Start und Ziel
 in umgekehrter Reihenfolge.
 
-Fünf Minuten nach der Ankunft wechselt jede gespeicherte Verbindung zum Fahrplan des Folgetags.
+Unter **Zahnrad → Automatische Aktualisierung** stellst du die Intervalle vor der geplanten Abfahrt (1–60 Minuten) und nach der Ankunft (1–15 Minuten) ein. Standard ist jeweils eine Minute. Nach 15 Minuten wechselt die Anzeige zum Folgetag. Bei 15 Minuten Intervall erfolgt nach der Ankunft direkt dieser Wechsel.
+
+Jeder Abruf aktualisiert alle beobachteten Verbindungen beider Karten. Bei Überschneidungen gilt das kürzeste aktive Intervall. Ankunftsprüfung und Tageswechsel bleiben unabhängig davon erhalten.
 
 Für Hinfahrten vor 12:00 Uhr beginnt der automatische Abruf 60 Minuten vor der Soll-Abfahrt, für alle anderen Fahrten 30 Minuten vorher.
 Er erfolgt auch während der Fahrt minütlich bis zur Ankunft. Die aktuelle

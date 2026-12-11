@@ -48,3 +48,26 @@ statistics:
 upcoming:
   name: Nächste Verbindungen
   description: Liefert beide Fahrtrichtungen mit Echtzeitdaten für die nächsten zwei Stunden.
+
+set_intervals:
+  name: Abrufintervalle speichern
+  description: Automatische Aktualisierung aller beobachteten Verbindungen.
+  fields:
+    before:
+      name: Vor Abfahrt
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 60
+          step: 1
+          unit_of_measurement: min
+    after:
+      name: Nach Ankunft
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 15
+          step: 1
+          unit_of_measurement: min

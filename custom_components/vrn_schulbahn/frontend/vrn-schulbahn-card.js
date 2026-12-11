@@ -94,6 +94,12 @@ class VrnSchulbahnCard extends HTMLElement {
     this.search = { direction: "outbound", date: localDate(), time: "06:00" };
     this.timetable = null;
     this.shadowRoot.addEventListener("change", ({ target }) => {
+      if (["vrn-before", "vrn-after"].includes(target.id)) {
+        this.intervalDraft = { ...this.intervalDraft, [target.id.slice(4)]: Number(target.value) };
+        this.intervalMessage = "";
+        this.render();
+        return;
+      }
       const key = target.id?.replace("vrn-search-", "");
       if (target.id?.startsWith("vrn-search-") && Object.hasOwn(this.search, key)) {
         this.search[key] = target.value;
@@ -129,7 +135,10 @@ class VrnSchulbahnCard extends HTMLElement {
     }, 1000 * 30);
     this.unbind = bindUI(this.shadowRoot, ({ action, data }) => {
       if (action === "refresh") this.refresh();
+      if (action === "save-intervals") this.saveIntervals();
       if (action === "choose") {
+        this.intervalDraft = null;
+        this.intervalMessage = "";
         this.showStats = false;
         this.choosing = !this.choosing;
         this.render();
@@ -216,6 +225,39 @@ class VrnSchulbahnCard extends HTMLElement {
       this.editing = false;
       this.render();
     }
+  }
+
+  async saveIntervals() {
+    this.editing = true;
+    this.render();
+    try {
+      await this.ha.callService("vrn_schulbahn", "set_intervals", {
+        ...this.ha.states[this.config.entity].attributes.intervals, ...this.intervalDraft,
+      });
+      this.intervalDraft = null;
+      this.intervalMessage = "Intervalle gespeichert.";
+    } catch (error) {
+      this.intervalMessage = error.message || "Speichern fehlgeschlagen.";
+    } finally {
+      this.editing = false;
+      this.render();
+    }
+  }
+
+  intervalSettings(data) {
+    const values = { ...data.intervals, ...this.intervalDraft };
+    const interval = (key, label, max) => selectField({
+      id: "vrn-" + key, label, value: String(values[key] ?? 1), disabled: this.editing,
+      options: Array.from({ length: max }, (_, i) => ({
+        value: String(i + 1), label: i ? `Alle ${i + 1} Minuten` : "Jede Minute",
+      })),
+    });
+    const content = interval("before", "Vor Abfahrt", 60)
+      + interval("after", "Nach Ankunft (15 Minuten lang)", 15)
+      + button({ label: "Intervalle speichern", action: "save-intervals",
+        disabled: this.editing || !this.intervalDraft || !data.intervals })
+      + (this.intervalMessage ? feedback(this.intervalMessage) : "");
+    return section({ id: "vrn-intervals", title: "Automatische Aktualisierung", content });
   }
 
   chooser() {
@@ -312,7 +354,7 @@ class VrnSchulbahnCard extends HTMLElement {
       icon: "refresh", label: "Aktualisieren", action: "refresh", disabled: !this.ha || busy,
     });
     const note = this.actionError || labels[status] || (!entity ? "VRN-Sensor fehlt." : "");
-    const choose = iconButton({ icon: "settings", label: "Verbindungen auswählen", action: "choose" });
+    const choose = iconButton({ icon: "settings", label: "Einstellungen", action: "choose" });
     const { title, route } = this.config;
     let content = route && !this.choosing ? row({ title: route }) : "";
     if (note && (this.selections.length || status !== "idle")) {
@@ -320,7 +362,7 @@ class VrnSchulbahnCard extends HTMLElement {
       content += feedback(note, { kind: error ? "error" : "info" });
     }
     if (busy) content += loadingState("VRN-Daten werden abgerufen …");
-    const selectionPanel = this.choosing ? this.chooser() : "";
+    const selectionPanel = this.choosing ? this.intervalSettings(data) + this.chooser() : "";
     if (!this.selections.length) content += emptyState("Wähle die Verbindungen aus, die du beobachten möchtest.");
     const selectionNotice = this.choosing ? content : "";
     if (this.choosing) content = "";
